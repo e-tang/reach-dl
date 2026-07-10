@@ -1,17 +1,34 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
-func TestBuildArgs(t *testing.T) {
-	got := BuildArgs(8082, "/tmp/j.txt", "https://v/watch?v=1")
+func TestBuildArgsNoUserAgent(t *testing.T) {
+	got := BuildArgs(8082, "/tmp/j.txt", "https://v/watch?v=1", "")
 	want := []string{
 		"--proxy", "http://127.0.0.1:8082",
 		"--cookies", "/tmp/j.txt",
 		"--newline",
 		"https://v/watch?v=1",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+}
+
+func TestBuildArgsWithUserAgent(t *testing.T) {
+	got := BuildArgs(8082, "/tmp/j.txt", "https://v/1", "Mozilla/5.0 (X11)")
+	want := []string{
+		"--proxy", "http://127.0.0.1:8082",
+		"--cookies", "/tmp/j.txt",
+		"--newline",
+		"--user-agent", "Mozilla/5.0 (X11)",
+		"https://v/1",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v want %v", got, want)
@@ -38,15 +55,56 @@ func TestParsePercentHundred(t *testing.T) {
 	}
 }
 
-func TestTailReturnsLastNonEmptyLine(t *testing.T) {
-	s := "ERROR: something\nERROR: final message\n\n"
-	if got := tail(s); got != "ERROR: final message" {
-		t.Fatalf("got %q want %q", got, "ERROR: final message")
+func TestErrorLinePrefersLastErrorPrefixedLine(t *testing.T) {
+	s := "[info] start\nERROR: unable to download webpage: HTTP Error 403: Forbidden\n[download] closing file"
+	if got := ErrorLine(s); got != "ERROR: unable to download webpage: HTTP Error 403: Forbidden" {
+		t.Fatalf("got %q", got)
 	}
 }
 
-func TestTailEmptyReturnsFallback(t *testing.T) {
-	if got := tail("   \n\n  \n"); got != "yt-dlp failed" {
-		t.Fatalf("got %q want %q", got, "yt-dlp failed")
+func TestErrorLineReturnsLastOfMultipleErrors(t *testing.T) {
+	s := "ERROR: first\nnoise\nERROR: second"
+	if got := ErrorLine(s); got != "ERROR: second" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestErrorLineFallsBackToLastNonEmpty(t *testing.T) {
+	s := "line one\nlast line\n\n"
+	if got := ErrorLine(s); got != "last line" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestErrorLineEmptyFallback(t *testing.T) {
+	if got := ErrorLine("   \n\n"); got != "yt-dlp failed" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestRunDownloadCapturesOutputAndExit(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "fake-ytdlp.sh")
+	body := "#!/bin/sh\n" +
+		"echo '[download] Destination: /tmp/out.mp4'\n" +
+		"echo '[download] 100%'\n" +
+		"echo 'ERROR: unable to download: HTTP Error 403: Forbidden' 1>&2\n" +
+		"exit 1\n"
+	if err := os.WriteFile(script, []byte(body), 0700); err != nil {
+		t.Fatal(err)
+	}
+	dest, output, err := RunDownload(script, nil, dir, func(string) {})
+	if err == nil {
+		t.Fatal("expected non-zero exit error")
+	}
+	if dest != "/tmp/out.mp4" {
+		t.Fatalf("dest = %q", dest)
+	}
+	if !strings.Contains(output, "[download] 100%") ||
+		!strings.Contains(output, "ERROR: unable to download") {
+		t.Fatalf("output missing stdout or stderr: %q", output)
+	}
+	if got := ErrorLine(output); got != "ERROR: unable to download: HTTP Error 403: Forbidden" {
+		t.Fatalf("ErrorLine wrong: %q", got)
 	}
 }

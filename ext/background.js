@@ -54,7 +54,7 @@ chrome.action.onClicked.addListener(async (tab) => {
       terminated = true;
       busy = false;
       setBadge("✗", "#cc2222");
-      notify("reach-dl", errorText(msg.code, msg.detail));
+      notify("reach-dl", errorText(msg.code, msg.detail, msg.logPath));
       clearBadgeLater();
     }
   });
@@ -68,10 +68,10 @@ chrome.action.onClicked.addListener(async (tab) => {
     clearBadgeLater();
   });
 
-  port.postMessage({ url: tab.url, cookies });
+  port.postMessage({ url: tab.url, cookies, userAgent: navigator.userAgent });
 });
 
-function errorText(code, detail) {
+function errorText(code, detail, logPath) {
   switch (code) {
     case "reach-off":
       return "Turn TYO Reach ON, then click again.";
@@ -79,9 +79,21 @@ function errorText(code, detail) {
       return "yt-dlp isn't installed. Setup: " + INSTALL_URL;
     case "bad-request":
       return "Nothing to download on this page.";
-    default:
-      return "Download failed: " + (detail || "unknown error");
+    default: {
+      let msg = "Download failed: " + (detail || "unknown error");
+      if (looksHttpError(detail)) {
+        msg += "\n· your yt-dlp may be out of date — run: yt-dlp -U";
+      }
+      if (logPath) {
+        msg += "\n· full log: " + logPath;
+      }
+      return msg;
+    }
   }
+}
+
+function looksHttpError(detail) {
+  return !!detail && /HTTP Error|Forbidden|\b4\d\d\b|\b5\d\d\b/.test(detail);
 }
 
 function setBadge(text, color) {

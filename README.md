@@ -94,6 +94,12 @@ shows progress; the file lands in your `Downloads` folder.
 - **Data quota.** Downloads through Reach count against your plan and videos are
   big — only proxy the ones that are actually geo-blocked.
 - **"yt-dlp isn't installed"** in a notification means step 1 above is missing.
+- **When a download fails.** The notification shows `yt-dlp`'s actual error and a
+  link to the full log at `~/.local/share/reach-dl/reach-dl.log` (macOS:
+  `~/Library/Logs/reach-dl/reach-dl.log`). Most `403`/HTTP failures are just a
+  stale `yt-dlp` — run `yt-dlp -U` first. For Cloudflare-fronted sites the
+  extension sends your browser's User-Agent alongside your cookies, so
+  `cf_clearance` stays valid automatically.
 
 ## License
 
