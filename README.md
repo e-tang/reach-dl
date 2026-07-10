@@ -52,6 +52,49 @@ REACH_DL_COOKIES_BROWSER=brave reach-dl "https://www.youtube.com/watch?v=..."
 - **Speed.** The gateway is tuned for browsing, not bulk transfer. If a large
   download struggles, add `--concurrent-fragments 1`.
 
+## One-click browser download (optional)
+
+A sideloaded Chromium extension adds a toolbar button that saves the video on
+the current page — locally, through your Reach proxy, using your own login.
+Nothing leaves your machine: the page URL and your site cookies go straight to a
+local helper that runs `yt-dlp` on your own computer. There is no server or
+message broker — the browser launches the helper directly over a local pipe.
+
+**Legitimate uses only** — your own uploads, Creative Commons, public-domain, or
+fair-use clips. Respect each site's terms and copyright.
+
+### Setup
+
+1. **Install `yt-dlp`** on your `PATH`: <https://github.com/yt-dlp/yt-dlp#installation>
+   (Keep it current — `yt-dlp -U` — sites change often.)
+2. **Load the extension:** open `chrome://extensions` (Brave/Chrome), enable
+   *Developer mode*, click *Load unpacked*, and choose the `ext/` folder. Copy
+   the **extension ID** shown on the card.
+3. **Install the native host:** with Go installed, run
+   `./install/install-host.sh <EXTENSION_ID>`. Restart the browser.
+
+### Use
+
+Turn TYO Reach **on**, open a video page, and click the toolbar button. The badge
+shows progress; the file lands in your `Downloads` folder.
+
+### Notes
+
+- **Same machine only, by design.** Your cookies (login tokens) never travel over
+  a network — they go browser → local pipe → `yt-dlp`. There's no server or
+  broker involved.
+- **Cookie access.** To authenticate a download the extension reads cookies for
+  the site you're on, so it requests broad host access (`<all_urls>`). Those
+  cookies are sent only to the local helper and `yt-dlp` on your own machine —
+  never over the network, never to any TYO service.
+- **Progress badge caveat.** The download runs in the local helper, independent
+  of the browser. If a download has a long *silent* phase (e.g. a slow
+  post-processing/merge step), the toolbar badge may stay on `…` even though the
+  file still finishes correctly in your `Downloads` folder.
+- **Data quota.** Downloads through Reach count against your plan and videos are
+  big — only proxy the ones that are actually geo-blocked.
+- **"yt-dlp isn't installed"** in a notification means step 1 above is missing.
+
 ## License
 
 [MIT](LICENSE) © Eric Tang ([@e-tang](https://github.com/e-tang)).
