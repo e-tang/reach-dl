@@ -15,14 +15,19 @@ var destRe = regexp.MustCompile(`^\[download\] Destination: (.+)$`)
 var mergeRe = regexp.MustCompile(`^\[Merger\] Merging formats into "(.+)"$`)
 
 // BuildArgs builds the yt-dlp argument list for a proxied, cookie-authenticated
-// download. --newline makes progress emit one line per update (parseable).
-func BuildArgs(port int, jar, url string) []string {
-	return []string{
+// download. --newline makes progress emit one line per update (parseable). A
+// non-empty userAgent is passed as --user-agent so cookies bound to the
+// browser's UA (e.g. Cloudflare cf_clearance) stay valid.
+func BuildArgs(port int, jar, url, userAgent string) []string {
+	args := []string{
 		"--proxy", fmt.Sprintf("http://127.0.0.1:%d", port),
 		"--cookies", jar,
 		"--newline",
-		url,
 	}
+	if userAgent != "" {
+		args = append(args, "--user-agent", userAgent)
+	}
+	return append(args, url)
 }
 
 // ParsePercent pulls the download percentage out of a yt-dlp progress line.
@@ -38,26 +43,29 @@ func ParsePercent(line string) (float64, bool) {
 	return f, true
 }
 
-// RunDownload executes yt-dlp in dir, calling onLine for each stdout line, and
-// returns the best-guess output file path. On non-zero exit it returns an error
-// whose message includes the tail of stderr.
-func RunDownload(ytdlp string, args []string, dir string, onLine func(string)) (string, error) {
+// RunDownload executes yt-dlp in dir, calling onLine for each stdout line. It
+// returns the best-guess output file path, the full combined stdout+stderr
+// (for logging), and yt-dlp's exit error (nil on success).
+func RunDownload(ytdlp string, args []string, dir string, onLine func(string)) (string, string, error) {
 	cmd := exec.Command(ytdlp, args...)
 	cmd.Dir = dir
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
-		return "", err
+		return "", "", err
 	}
 	var dest string
+	var stdoutBuf strings.Builder
 	sc := bufio.NewScanner(stdout)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for sc.Scan() {
 		line := sc.Text()
+		stdoutBuf.WriteString(line)
+		stdoutBuf.WriteByte('\n')
 		if m := destRe.FindStringSubmatch(line); m != nil {
 			dest = m[1]
 		}
@@ -66,18 +74,24 @@ func RunDownload(ytdlp string, args []string, dir string, onLine func(string)) (
 		}
 		onLine(line)
 	}
-	if err := cmd.Wait(); err != nil {
-		return "", fmt.Errorf("%s: %w", tail(stderr.String()), err)
-	}
-	return dest, nil
+	output := stdoutBuf.String() + stderr.String()
+	return dest, output, cmd.Wait()
 }
 
-// tail returns the last non-empty line of s (yt-dlp's error summary).
-func tail(s string) string {
+// ErrorLine returns the most relevant single-line error from yt-dlp output:
+// the last line beginning with "ERROR:" (yt-dlp's canonical error, e.g. a 403),
+// else the last non-empty line, else a generic fallback. The full output is
+// kept in the run log; this is only what we surface to the user.
+func ErrorLine(s string) string {
 	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.HasPrefix(strings.TrimSpace(lines[i]), "ERROR:") {
+			return strings.TrimSpace(lines[i])
+		}
+	}
+	for i := len(lines) - 1; i >= 0; i-- {
 		if strings.TrimSpace(lines[i]) != "" {
-			return lines[i]
+			return strings.TrimSpace(lines[i])
 		}
 	}
 	return "yt-dlp failed"

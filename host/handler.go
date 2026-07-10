@@ -1,5 +1,11 @@
 package main
 
+import (
+	"fmt"
+	"strings"
+	"time"
+)
+
 // Handler orchestrates a single download request. Every external interaction is
 // a function field so tests can inject fakes.
 type Handler struct {
@@ -9,8 +15,10 @@ type Handler struct {
 	TempJar        func() (string, error)
 	WriteJar       func(string, []Cookie) error
 	RemoveJar      func(string) error
-	RunDownload    func(ytdlp string, args []string, dir string, onLine func(string)) (string, error)
+	RunDownload    func(ytdlp string, args []string, dir string, onLine func(string)) (string, string, error)
 	DownloadsDir   func() string
+	Log            func(entry string)
+	LogPath        func() string
 	Send           func(OutMsg)
 }
 
@@ -21,8 +29,7 @@ func (h *Handler) Handle(req Request) {
 	}
 	port := h.ResolvePort()
 	if !h.ProxyListening(port) {
-		h.Send(OutMsg{Type: MsgError, Code: CodeReachOff,
-			Detail: portMsg(port)})
+		h.Send(OutMsg{Type: MsgError, Code: CodeReachOff, Detail: portMsg(port)})
 		return
 	}
 	ytdlp, err := h.LookYtDlp()
@@ -40,15 +47,30 @@ func (h *Handler) Handle(req Request) {
 		h.Send(OutMsg{Type: MsgError, Code: CodeInternal, Detail: err.Error()})
 		return
 	}
-	args := BuildArgs(port, jar, req.URL)
-	path, err := h.RunDownload(ytdlp, args, h.DownloadsDir(), func(line string) {
+	args := BuildArgs(port, jar, req.URL, req.UserAgent)
+	dest, output, err := h.RunDownload(ytdlp, args, h.DownloadsDir(), func(line string) {
 		if pct, ok := ParsePercent(line); ok {
 			h.Send(OutMsg{Type: MsgProgress, Percent: pct, Line: line})
 		}
 	})
+	h.logRun(req.URL, ytdlp, args, output, err)
 	if err != nil {
-		h.Send(OutMsg{Type: MsgError, Code: CodeDownloadFail, Detail: err.Error()})
+		h.Send(OutMsg{Type: MsgError, Code: CodeDownloadFail,
+			Detail: ErrorLine(output), LogPath: h.LogPath()})
 		return
 	}
-	h.Send(OutMsg{Type: MsgDone, Path: path})
+	h.Send(OutMsg{Type: MsgDone, Path: dest})
+}
+
+// logRun appends one run record (command, full output, exit status) to the log.
+func (h *Handler) logRun(url, ytdlp string, args []string, output string, err error) {
+	status := "exit: ok"
+	if err != nil {
+		status = "exit: " + err.Error()
+	}
+	entry := fmt.Sprintf("== %s %s\n$ %s %s\n%s\n%s\n\n",
+		time.Now().UTC().Format(time.RFC3339), url,
+		ytdlp, strings.Join(args, " "),
+		strings.TrimRight(output, "\n"), status)
+	h.Log(entry)
 }

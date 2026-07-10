@@ -2,8 +2,11 @@ package main
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
+
+var errStub = errors.New("stub failure")
 
 // newFakeHandler returns a handler with all deps stubbed to succeed, plus a
 // pointer to the slice that collects emitted messages.
@@ -16,37 +19,39 @@ func newFakeHandler() (*Handler, *[]OutMsg) {
 		TempJar:        func() (string, error) { return "/tmp/reach-cookies-test.txt", nil },
 		WriteJar:       func(string, []Cookie) error { return nil },
 		RemoveJar:      func(string) error { return nil },
-		RunDownload: func(_ string, _ []string, _ string, _ func(string)) (string, error) {
-			return "/home/u/Downloads/v.mp4", nil
+		RunDownload: func(_ string, _ []string, _ string, _ func(string)) (string, string, error) {
+			return "/home/u/Downloads/v.mp4", "[download] 100%\n", nil
 		},
 		DownloadsDir: func() string { return "/home/u/Downloads" },
+		Log:          func(string) {},
+		LogPath:      func() string { return "/tmp/reach-dl.log" },
 		Send:         func(m OutMsg) { sent = append(sent, m) },
 	}
 	return h, &sent
 }
 
-func lastType(sent []OutMsg) string {
+func lastMsg(sent []OutMsg) OutMsg {
 	if len(sent) == 0 {
-		return ""
+		return OutMsg{}
 	}
-	return sent[len(sent)-1].Type
+	return sent[len(sent)-1]
 }
 
 func TestHandleSuccessEmitsDone(t *testing.T) {
 	h, sent := newFakeHandler()
 	h.Handle(Request{URL: "https://v/1"})
-	if lastType(*sent) != "done" {
-		t.Fatalf("got %q want done; msgs=%+v", lastType(*sent), *sent)
+	if lastMsg(*sent).Type != MsgDone {
+		t.Fatalf("got %q want done; msgs=%+v", lastMsg(*sent).Type, *sent)
 	}
-	if (*sent)[len(*sent)-1].Path != "/home/u/Downloads/v.mp4" {
-		t.Fatalf("done path wrong: %+v", (*sent)[len(*sent)-1])
+	if lastMsg(*sent).Path != "/home/u/Downloads/v.mp4" {
+		t.Fatalf("done path wrong: %+v", lastMsg(*sent))
 	}
 }
 
 func TestHandleEmptyURLIsBadRequest(t *testing.T) {
 	h, sent := newFakeHandler()
 	h.Handle(Request{URL: ""})
-	if lastType(*sent) != "error" || (*sent)[0].Code != "bad-request" {
+	if lastMsg(*sent).Code != CodeBadRequest {
 		t.Fatalf("want bad-request error, got %+v", *sent)
 	}
 }
@@ -55,7 +60,7 @@ func TestHandleProxyOff(t *testing.T) {
 	h, sent := newFakeHandler()
 	h.ProxyListening = func(int) bool { return false }
 	h.Handle(Request{URL: "https://v/1"})
-	if (*sent)[0].Code != "reach-off" {
+	if (*sent)[0].Code != CodeReachOff {
 		t.Fatalf("want reach-off, got %+v", *sent)
 	}
 }
@@ -64,29 +69,8 @@ func TestHandleYtDlpMissing(t *testing.T) {
 	h, sent := newFakeHandler()
 	h.LookYtDlp = func() (string, error) { return "", errStub }
 	h.Handle(Request{URL: "https://v/1"})
-	if (*sent)[0].Code != "yt-dlp-missing" {
+	if (*sent)[0].Code != CodeYtDlpMissing {
 		t.Fatalf("want yt-dlp-missing, got %+v", *sent)
-	}
-}
-
-func TestHandleDownloadFailure(t *testing.T) {
-	h, sent := newFakeHandler()
-	h.RunDownload = func(_ string, _ []string, _ string, _ func(string)) (string, error) {
-		return "", errStub
-	}
-	h.Handle(Request{URL: "https://v/1"})
-	if (*sent)[0].Code != "download-failed" {
-		t.Fatalf("want download-failed, got %+v", *sent)
-	}
-}
-
-func TestHandleRemovesJarAfterDownload(t *testing.T) {
-	h, sent := newFakeHandler()
-	removed := ""
-	h.RemoveJar = func(p string) error { removed = p; return nil }
-	h.Handle(Request{URL: "https://v/1"})
-	if removed != "/tmp/reach-cookies-test.txt" {
-		t.Fatalf("jar not removed; sent=%+v", *sent)
 	}
 }
 
@@ -95,7 +79,7 @@ func TestHandleTempJarErrorIsInternal(t *testing.T) {
 	h.TempJar = func() (string, error) { return "", errStub }
 	h.Handle(Request{URL: "https://v/1"})
 	if (*sent)[0].Code != CodeInternal {
-		t.Fatalf("want %s, got %+v", CodeInternal, *sent)
+		t.Fatalf("want internal, got %+v", *sent)
 	}
 }
 
@@ -104,8 +88,47 @@ func TestHandleWriteJarErrorIsInternal(t *testing.T) {
 	h.WriteJar = func(string, []Cookie) error { return errStub }
 	h.Handle(Request{URL: "https://v/1"})
 	if (*sent)[0].Code != CodeInternal {
-		t.Fatalf("want %s, got %+v", CodeInternal, *sent)
+		t.Fatalf("want internal, got %+v", *sent)
 	}
 }
 
-var errStub = errors.New("stub failure")
+func TestHandleDownloadFailureUsesErrorLineAndLogPath(t *testing.T) {
+	h, sent := newFakeHandler()
+	h.RunDownload = func(_ string, _ []string, _ string, _ func(string)) (string, string, error) {
+		return "", "[info] x\nERROR: unable to download: HTTP Error 403: Forbidden\ntail", errStub
+	}
+	h.Handle(Request{URL: "https://v/1"})
+	got := lastMsg(*sent)
+	if got.Code != CodeDownloadFail {
+		t.Fatalf("want download-failed, got %+v", got)
+	}
+	if got.Detail != "ERROR: unable to download: HTTP Error 403: Forbidden" {
+		t.Fatalf("detail not the ERROR line: %q", got.Detail)
+	}
+	if got.LogPath != "/tmp/reach-dl.log" {
+		t.Fatalf("logPath not set: %q", got.LogPath)
+	}
+}
+
+func TestHandleLogsEveryRun(t *testing.T) {
+	h, _ := newFakeHandler()
+	logged := ""
+	h.Log = func(entry string) { logged = entry }
+	h.Handle(Request{URL: "https://v/1"})
+	if logged == "" {
+		t.Fatal("expected a log entry to be written")
+	}
+	if !strings.Contains(logged, "https://v/1") || !strings.Contains(logged, "exit: ok") {
+		t.Fatalf("log entry missing url or status: %q", logged)
+	}
+}
+
+func TestHandleRemovesJarAfterDownload(t *testing.T) {
+	h, _ := newFakeHandler()
+	removed := ""
+	h.RemoveJar = func(p string) error { removed = p; return nil }
+	h.Handle(Request{URL: "https://v/1"})
+	if removed != "/tmp/reach-cookies-test.txt" {
+		t.Fatalf("jar not removed, got %q", removed)
+	}
+}

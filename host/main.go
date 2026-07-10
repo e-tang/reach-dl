@@ -38,6 +38,8 @@ func main() {
 		RemoveJar:    os.Remove,
 		RunDownload:  RunDownload,
 		DownloadsDir: DownloadsDir,
+		Log:          func(entry string) { AppendLog(LogPath(), entry) },
+		LogPath:      LogPath,
 		Send:         send,
 	}
 	for {
