@@ -31,8 +31,9 @@ type Cookie struct {
 
 // Request is one download instruction from the extension.
 type Request struct {
-	URL     string   `json:"url"`
-	Cookies []Cookie `json:"cookies"`
+	URL       string   `json:"url"`
+	Cookies   []Cookie `json:"cookies"`
+	UserAgent string   `json:"userAgent"`
 }
 
 // OutMsg is a status message streamed back to the extension.
@@ -43,4 +44,5 @@ type OutMsg struct {
 	Path    string  `json:"path,omitempty"`
 	Code    string  `json:"code,omitempty"`
 	Detail  string  `json:"detail,omitempty"`
+	LogPath string  `json:"logPath,omitempty"`
 }
