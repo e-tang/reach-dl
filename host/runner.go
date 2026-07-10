@@ -74,8 +74,9 @@ func RunDownload(ytdlp string, args []string, dir string, onLine func(string)) (
 		}
 		onLine(line)
 	}
+	waitErr := cmd.Wait()
 	output := stdoutBuf.String() + stderr.String()
-	return dest, output, cmd.Wait()
+	return dest, output, waitErr
 }
 
 // ErrorLine returns the most relevant single-line error from yt-dlp output:

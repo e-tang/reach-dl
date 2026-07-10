@@ -21,9 +21,9 @@ func LogPath() string {
 	return filepath.Join(dir, "reach-dl", "reach-dl.log")
 }
 
-// AppendLog appends entry to the log at path. Best-effort: if the file already
-// exceeds the size cap it is truncated first (bounded history); any error is
-// ignored, because logging must never break a download.
+// AppendLog appends entry to the log at path. Best-effort: if the file exceeds
+// the cap it is reset to empty before appending, keeping size bounded; any error
+// is ignored, because logging must never break a download.
 func AppendLog(path, entry string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return
