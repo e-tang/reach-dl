@@ -1,7 +1,13 @@
 const HOST = "com.e_tang.reach_dl";
 const INSTALL_URL = "https://github.com/e-tang/reach-dl#install";
 
+let busy = false;
+
 chrome.action.onClicked.addListener(async (tab) => {
+  if (busy) {
+    notify("reach-dl", "A download is already in progress.");
+    return;
+  }
   if (!tab || !tab.url || !/^https?:/i.test(tab.url)) {
     notify("reach-dl", "No downloadable page in this tab.");
     return;
@@ -9,8 +15,7 @@ chrome.action.onClicked.addListener(async (tab) => {
 
   let cookies = [];
   try {
-    const domain = new URL(tab.url).hostname;
-    const all = await chrome.cookies.getAll({ domain });
+    const all = await chrome.cookies.getAll({ url: tab.url });
     cookies = all.map((c) => ({
       domain: c.domain, name: c.name, value: c.value, path: c.path,
       secure: c.secure, hostOnly: c.hostOnly, httpOnly: c.httpOnly,
@@ -21,12 +26,14 @@ chrome.action.onClicked.addListener(async (tab) => {
     return;
   }
 
+  busy = true;
   setBadge("…", "#888888");
 
   let port;
   try {
     port = chrome.runtime.connectNative(HOST);
   } catch (e) {
+    busy = false;
     setBadge("✗", "#cc2222");
     notify("reach-dl", "Native host not installed. Setup: " + INSTALL_URL);
     return;
@@ -35,14 +42,17 @@ chrome.action.onClicked.addListener(async (tab) => {
   let terminated = false;
   port.onMessage.addListener((msg) => {
     if (msg.type === "progress") {
-      setBadge(Math.round(msg.percent) + "%", "#888888");
+      const pct = Number.isFinite(msg.percent) ? Math.round(msg.percent) : 0;
+      setBadge(pct + "%", "#888888");
     } else if (msg.type === "done") {
       terminated = true;
+      busy = false;
       setBadge("✓", "#22aa22");
       notify("Saved to Downloads", msg.path || "");
       clearBadgeLater();
     } else if (msg.type === "error") {
       terminated = true;
+      busy = false;
       setBadge("✗", "#cc2222");
       notify("reach-dl", errorText(msg.code, msg.detail));
       clearBadgeLater();
@@ -50,6 +60,7 @@ chrome.action.onClicked.addListener(async (tab) => {
   });
 
   port.onDisconnect.addListener(() => {
+    busy = false;
     if (terminated) return;
     setBadge("✗", "#cc2222");
     const err = chrome.runtime.lastError && chrome.runtime.lastError.message;
