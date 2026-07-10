@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+#
+# reach-dl — download videos with yt-dlp, routed through the TYO Reach proxy.
+#
+# TYO Reach (https://reach.tyo.com.au) runs a local HTTP proxy on 127.0.0.1:8082
+# while it is switched on. This wrapper points yt-dlp at that proxy so you can
+# fetch region-locked videos through your Reach gateway without retyping flags.
+# Every other argument is passed straight to yt-dlp.
+#
+# Usage:
+#   reach-dl "https://www.youtube.com/watch?v=..."
+#   reach-dl -f "bv*+ba" -o "%(title)s.%(ext)s" "https://..."
+#
+# Environment:
+#   REACH_PROXY_PORT           Override the proxy port. Default: read from the
+#                              Reach config, else 8082.
+#   REACH_DL_COOKIES_BROWSER   Add "--cookies-from-browser <name>" (e.g. brave,
+#                              chrome, firefox). Often clears YouTube's
+#                              "Sign in to confirm you're not a bot" that shows
+#                              up when downloading via a datacenter IP.
+#
+# Notes:
+#   * Downloads through Reach count against your data quota — only proxy the
+#     videos that are actually geo-blocked; grab the rest directly with yt-dlp.
+#   * The gateway is tuned for browsing, not bulk transfer. If a big download
+#     struggles, add: --concurrent-fragments 1
+#
+# MIT licensed. Built for TYO Reach; not an official TYO Lab release.
+
+set -euo pipefail
+
+die() { printf 'reach-dl: %s\n' "$1" >&2; exit 1; }
+
+command -v yt-dlp >/dev/null 2>&1 \
+  || die "yt-dlp not found on PATH — install it: https://github.com/yt-dlp/yt-dlp"
+
+# --- resolve the proxy port -------------------------------------------------
+# Priority: REACH_PROXY_PORT env  ->  http_port from the Reach config  ->  8082
+port="${REACH_PROXY_PORT:-}"
+
+if [[ -z "$port" ]]; then
+  case "$(uname -s)" in
+    Darwin) cfg="$HOME/Library/Application Support/TYOReach/config.json" ;;
+    *)      cfg="${XDG_CONFIG_HOME:-$HOME/.config}/TYOReach/config.json" ;;
+  esac
+  if [[ -f "$cfg" ]]; then
+    port="$(sed -n 's/.*"http_port"[[:space:]]*:[[:space:]]*\([0-9]\{1,\}\).*/\1/p' "$cfg" | head -n1)"
+  fi
+  port="${port:-8082}"
+fi
+
+# --- confirm the proxy is actually listening --------------------------------
+if ! (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null; then
+  die "nothing listening on 127.0.0.1:${port} — switch TYO Reach ON, or set REACH_PROXY_PORT to the port shown on the tray's 'HTTP:' line."
+fi
+
+# --- run yt-dlp through the proxy -------------------------------------------
+args=( --proxy "http://127.0.0.1:${port}" )
+if [[ -n "${REACH_DL_COOKIES_BROWSER:-}" ]]; then
+  args+=( --cookies-from-browser "$REACH_DL_COOKIES_BROWSER" )
+fi
+
+exec yt-dlp "${args[@]}" "$@"
