@@ -37,3 +37,16 @@ func TestParsePercentHundred(t *testing.T) {
 		t.Fatalf("got %v,%v want 100,true", pct, ok)
 	}
 }
+
+func TestTailReturnsLastNonEmptyLine(t *testing.T) {
+	s := "ERROR: something\nERROR: final message\n\n"
+	if got := tail(s); got != "ERROR: final message" {
+		t.Fatalf("got %q want %q", got, "ERROR: final message")
+	}
+}
+
+func TestTailEmptyReturnsFallback(t *testing.T) {
+	if got := tail("   \n\n  \n"); got != "yt-dlp failed" {
+		t.Fatalf("got %q want %q", got, "yt-dlp failed")
+	}
+}

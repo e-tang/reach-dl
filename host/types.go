@@ -1,5 +1,21 @@
 package main
 
+// OutMsg.Type values
+const (
+	MsgProgress = "progress"
+	MsgDone     = "done"
+	MsgError    = "error"
+)
+
+// OutMsg.Code values (error messages)
+const (
+	CodeBadRequest   = "bad-request"
+	CodeReachOff     = "reach-off"
+	CodeYtDlpMissing = "yt-dlp-missing"
+	CodeDownloadFail = "download-failed"
+	CodeInternal     = "internal"
+)
+
 // Cookie is the subset of a chrome.cookies.Cookie the extension sends us.
 type Cookie struct {
 	Domain         string  `json:"domain"`
@@ -21,7 +37,7 @@ type Request struct {
 
 // OutMsg is a status message streamed back to the extension.
 type OutMsg struct {
-	Type    string  `json:"type"`              // "progress" | "done" | "error"
+	Type    string  `json:"type"` // "progress" | "done" | "error"
 	Percent float64 `json:"percent,omitempty"`
 	Line    string  `json:"line,omitempty"`
 	Path    string  `json:"path,omitempty"`

@@ -16,39 +16,39 @@ type Handler struct {
 
 func (h *Handler) Handle(req Request) {
 	if req.URL == "" {
-		h.Send(OutMsg{Type: "error", Code: "bad-request", Detail: "no url"})
+		h.Send(OutMsg{Type: MsgError, Code: CodeBadRequest, Detail: "no url"})
 		return
 	}
 	port := h.ResolvePort()
 	if !h.ProxyListening(port) {
-		h.Send(OutMsg{Type: "error", Code: "reach-off",
+		h.Send(OutMsg{Type: MsgError, Code: CodeReachOff,
 			Detail: portMsg(port)})
 		return
 	}
 	ytdlp, err := h.LookYtDlp()
 	if err != nil {
-		h.Send(OutMsg{Type: "error", Code: "yt-dlp-missing"})
+		h.Send(OutMsg{Type: MsgError, Code: CodeYtDlpMissing})
 		return
 	}
 	jar, err := h.TempJar()
 	if err != nil {
-		h.Send(OutMsg{Type: "error", Code: "internal", Detail: err.Error()})
+		h.Send(OutMsg{Type: MsgError, Code: CodeInternal, Detail: err.Error()})
 		return
 	}
 	defer h.RemoveJar(jar)
 	if err := h.WriteJar(jar, req.Cookies); err != nil {
-		h.Send(OutMsg{Type: "error", Code: "internal", Detail: err.Error()})
+		h.Send(OutMsg{Type: MsgError, Code: CodeInternal, Detail: err.Error()})
 		return
 	}
 	args := BuildArgs(port, jar, req.URL)
 	path, err := h.RunDownload(ytdlp, args, h.DownloadsDir(), func(line string) {
 		if pct, ok := ParsePercent(line); ok {
-			h.Send(OutMsg{Type: "progress", Percent: pct, Line: line})
+			h.Send(OutMsg{Type: MsgProgress, Percent: pct, Line: line})
 		}
 	})
 	if err != nil {
-		h.Send(OutMsg{Type: "error", Code: "download-failed", Detail: err.Error()})
+		h.Send(OutMsg{Type: MsgError, Code: CodeDownloadFail, Detail: err.Error()})
 		return
 	}
-	h.Send(OutMsg{Type: "done", Path: path})
+	h.Send(OutMsg{Type: MsgDone, Path: path})
 }

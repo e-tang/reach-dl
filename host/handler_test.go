@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 // newFakeHandler returns a handler with all deps stubbed to succeed, plus a
 // pointer to the slice that collects emitted messages.
@@ -13,9 +16,11 @@ func newFakeHandler() (*Handler, *[]OutMsg) {
 		TempJar:        func() (string, error) { return "/tmp/reach-cookies-test.txt", nil },
 		WriteJar:       func(string, []Cookie) error { return nil },
 		RemoveJar:      func(string) error { return nil },
-		RunDownload:    func(_ string, _ []string, _ string, _ func(string)) (string, error) { return "/home/u/Downloads/v.mp4", nil },
-		DownloadsDir:   func() string { return "/home/u/Downloads" },
-		Send:           func(m OutMsg) { sent = append(sent, m) },
+		RunDownload: func(_ string, _ []string, _ string, _ func(string)) (string, error) {
+			return "/home/u/Downloads/v.mp4", nil
+		},
+		DownloadsDir: func() string { return "/home/u/Downloads" },
+		Send:         func(m OutMsg) { sent = append(sent, m) },
 	}
 	return h, &sent
 }
@@ -85,8 +90,22 @@ func TestHandleRemovesJarAfterDownload(t *testing.T) {
 	}
 }
 
-var errStub = &stubErr{}
+func TestHandleTempJarErrorIsInternal(t *testing.T) {
+	h, sent := newFakeHandler()
+	h.TempJar = func() (string, error) { return "", errStub }
+	h.Handle(Request{URL: "https://v/1"})
+	if (*sent)[0].Code != CodeInternal {
+		t.Fatalf("want %s, got %+v", CodeInternal, *sent)
+	}
+}
 
-type stubErr struct{}
+func TestHandleWriteJarErrorIsInternal(t *testing.T) {
+	h, sent := newFakeHandler()
+	h.WriteJar = func(string, []Cookie) error { return errStub }
+	h.Handle(Request{URL: "https://v/1"})
+	if (*sent)[0].Code != CodeInternal {
+		t.Fatalf("want %s, got %+v", CodeInternal, *sent)
+	}
+}
 
-func (*stubErr) Error() string { return "stub failure" }
+var errStub = errors.New("stub failure")

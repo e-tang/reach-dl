@@ -47,7 +47,7 @@ func main() {
 		}
 		var req Request
 		if err := json.Unmarshal(msg, &req); err != nil {
-			send(OutMsg{Type: "error", Code: "bad-request", Detail: err.Error()})
+			send(OutMsg{Type: MsgError, Code: CodeBadRequest, Detail: err.Error()})
 			continue
 		}
 		h.Handle(req)
