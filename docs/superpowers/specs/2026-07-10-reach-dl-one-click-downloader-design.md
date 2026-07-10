@@ -99,6 +99,25 @@ Cost: a small **host manifest** must be installed per browser (a JSON file in
 the browser's NativeMessagingHosts directory, pointing at the host binary and
 whitelisting the extension ID). This is part of the one-time install (§7).
 
+### Lifecycle: no broker, browser-launched, short-lived host
+
+There is **no message broker and no long-running daemon** — `tyo-mq` is not used
+on this path (see §2). Nothing needs to be "started" ahead of time:
+
+1. The user clicks the toolbar button.
+2. The **browser** launches the native host process (`connectNative`) using the
+   manifest to locate the binary, and wires up a stdio pipe.
+3. The host resolves the port, runs `yt-dlp`, streams status back, and **exits**
+   when the download completes.
+
+So there is no server to health-check, no broker to keep alive, and no port to
+bind. The only liveness check in the flow is the host confirming the **Reach
+proxy** is listening (`{ error: "reach-off" }` otherwise) — that is Reach, not a
+message bus. A broker would be pure overhead for a same-machine, on-click action:
+extra software to install, start, keep running, and secure, merely to pass a
+message between two processes the OS can already pipe together. `tyo-mq` would
+only earn its place on the deferred off-machine "send to my server" path.
+
 ## 6. Cookie handling
 
 - **Always send cookies** (every click), not only on retry. Simplest and most
