@@ -15,14 +15,14 @@ type Handler struct {
 	TempJar        func() (string, error)
 	WriteJar       func(string, []Cookie) error
 	RemoveJar      func(string) error
-	RunDownload    func(ytdlp string, args []string, dir string, onLine func(string)) (string, string, error)
+	RunDownload    func(ytdlp string, args []string, dir string, stop <-chan struct{}, onLine func(string)) (string, string, error)
 	DownloadsDir   func() string
 	Log            func(entry string)
 	LogPath        func() string
 	Send           func(OutMsg)
 }
 
-func (h *Handler) Handle(req Request) {
+func (h *Handler) Handle(req Request, stop <-chan struct{}) {
 	if req.URL == "" {
 		h.Send(OutMsg{Type: MsgError, Code: CodeBadRequest, Detail: "no url"})
 		return
@@ -48,7 +48,7 @@ func (h *Handler) Handle(req Request) {
 		return
 	}
 	args := BuildArgs(port, jar, req.URL, req.UserAgent, req.Continue)
-	dest, output, err := h.RunDownload(ytdlp, args, h.DownloadsDir(), func(line string) {
+	dest, output, err := h.RunDownload(ytdlp, args, h.DownloadsDir(), stop, func(line string) {
 		if pct, ok := ParsePercent(line); ok {
 			h.Send(OutMsg{Type: MsgProgress, Percent: pct, Line: line})
 		}

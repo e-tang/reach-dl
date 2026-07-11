@@ -19,7 +19,7 @@ func newFakeHandler() (*Handler, *[]OutMsg) {
 		TempJar:        func() (string, error) { return "/tmp/reach-cookies-test.txt", nil },
 		WriteJar:       func(string, []Cookie) error { return nil },
 		RemoveJar:      func(string) error { return nil },
-		RunDownload: func(_ string, _ []string, _ string, _ func(string)) (string, string, error) {
+		RunDownload: func(_ string, _ []string, _ string, _ <-chan struct{}, _ func(string)) (string, string, error) {
 			return "/home/u/Downloads/v.mp4", "[download] 100%\n", nil
 		},
 		DownloadsDir: func() string { return "/home/u/Downloads" },
@@ -39,7 +39,7 @@ func lastMsg(sent []OutMsg) OutMsg {
 
 func TestHandleSuccessEmitsDone(t *testing.T) {
 	h, sent := newFakeHandler()
-	h.Handle(Request{URL: "https://v/1"})
+	h.Handle(Request{URL: "https://v/1"}, nil)
 	if lastMsg(*sent).Type != MsgDone {
 		t.Fatalf("got %q want done; msgs=%+v", lastMsg(*sent).Type, *sent)
 	}
@@ -50,7 +50,7 @@ func TestHandleSuccessEmitsDone(t *testing.T) {
 
 func TestHandleEmptyURLIsBadRequest(t *testing.T) {
 	h, sent := newFakeHandler()
-	h.Handle(Request{URL: ""})
+	h.Handle(Request{URL: ""}, nil)
 	if lastMsg(*sent).Code != CodeBadRequest {
 		t.Fatalf("want bad-request error, got %+v", *sent)
 	}
@@ -59,7 +59,7 @@ func TestHandleEmptyURLIsBadRequest(t *testing.T) {
 func TestHandleProxyOff(t *testing.T) {
 	h, sent := newFakeHandler()
 	h.ProxyListening = func(int) bool { return false }
-	h.Handle(Request{URL: "https://v/1"})
+	h.Handle(Request{URL: "https://v/1"}, nil)
 	if (*sent)[0].Code != CodeReachOff {
 		t.Fatalf("want reach-off, got %+v", *sent)
 	}
@@ -68,7 +68,7 @@ func TestHandleProxyOff(t *testing.T) {
 func TestHandleYtDlpMissing(t *testing.T) {
 	h, sent := newFakeHandler()
 	h.LookYtDlp = func() (string, error) { return "", errStub }
-	h.Handle(Request{URL: "https://v/1"})
+	h.Handle(Request{URL: "https://v/1"}, nil)
 	if (*sent)[0].Code != CodeYtDlpMissing {
 		t.Fatalf("want yt-dlp-missing, got %+v", *sent)
 	}
@@ -77,7 +77,7 @@ func TestHandleYtDlpMissing(t *testing.T) {
 func TestHandleTempJarErrorIsInternal(t *testing.T) {
 	h, sent := newFakeHandler()
 	h.TempJar = func() (string, error) { return "", errStub }
-	h.Handle(Request{URL: "https://v/1"})
+	h.Handle(Request{URL: "https://v/1"}, nil)
 	if (*sent)[0].Code != CodeInternal {
 		t.Fatalf("want internal, got %+v", *sent)
 	}
@@ -86,7 +86,7 @@ func TestHandleTempJarErrorIsInternal(t *testing.T) {
 func TestHandleWriteJarErrorIsInternal(t *testing.T) {
 	h, sent := newFakeHandler()
 	h.WriteJar = func(string, []Cookie) error { return errStub }
-	h.Handle(Request{URL: "https://v/1"})
+	h.Handle(Request{URL: "https://v/1"}, nil)
 	if (*sent)[0].Code != CodeInternal {
 		t.Fatalf("want internal, got %+v", *sent)
 	}
@@ -94,10 +94,10 @@ func TestHandleWriteJarErrorIsInternal(t *testing.T) {
 
 func TestHandleDownloadFailureUsesErrorLineAndLogPath(t *testing.T) {
 	h, sent := newFakeHandler()
-	h.RunDownload = func(_ string, _ []string, _ string, _ func(string)) (string, string, error) {
+	h.RunDownload = func(_ string, _ []string, _ string, _ <-chan struct{}, _ func(string)) (string, string, error) {
 		return "", "[info] x\nERROR: unable to download: HTTP Error 403: Forbidden\ntail", errStub
 	}
-	h.Handle(Request{URL: "https://v/1"})
+	h.Handle(Request{URL: "https://v/1"}, nil)
 	got := lastMsg(*sent)
 	if got.Code != CodeDownloadFail {
 		t.Fatalf("want download-failed, got %+v", got)
@@ -114,7 +114,7 @@ func TestHandleLogsEveryRun(t *testing.T) {
 	h, _ := newFakeHandler()
 	logged := ""
 	h.Log = func(entry string) { logged = entry }
-	h.Handle(Request{URL: "https://v/1"})
+	h.Handle(Request{URL: "https://v/1"}, nil)
 	if logged == "" {
 		t.Fatal("expected a log entry to be written")
 	}
@@ -127,7 +127,7 @@ func TestHandleRemovesJarAfterDownload(t *testing.T) {
 	h, _ := newFakeHandler()
 	removed := ""
 	h.RemoveJar = func(p string) error { removed = p; return nil }
-	h.Handle(Request{URL: "https://v/1"})
+	h.Handle(Request{URL: "https://v/1"}, nil)
 	if removed != "/tmp/reach-cookies-test.txt" {
 		t.Fatalf("jar not removed, got %q", removed)
 	}

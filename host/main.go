@@ -52,6 +52,6 @@ func main() {
 			send(OutMsg{Type: MsgError, Code: CodeBadRequest, Detail: err.Error()})
 			continue
 		}
-		h.Handle(req)
+		h.Handle(req, nil)
 	}
 }

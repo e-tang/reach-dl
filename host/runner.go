@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 )
 
 var percentRe = regexp.MustCompile(`\[download\]\s+([0-9]+(?:\.[0-9]+)?)%`)
@@ -51,9 +53,15 @@ func ParsePercent(line string) (float64, bool) {
 // RunDownload executes yt-dlp in dir, calling onLine for each stdout line. It
 // returns the best-guess output file path, the full combined stdout+stderr
 // (for logging), and yt-dlp's exit error (nil on success).
-func RunDownload(ytdlp string, args []string, dir string, onLine func(string)) (string, string, error) {
+//
+// Closing stop kills the child's whole process group — yt-dlp plus any
+// ffmpeg it spawned — with SIGINT (yt-dlp's interrupt handling keeps the
+// .part file for resume), escalating to SIGKILL after a 3s grace. A nil stop
+// channel disables cancellation.
+func RunDownload(ytdlp string, args []string, dir string, stop <-chan struct{}, onLine func(string)) (string, string, error) {
 	cmd := exec.Command(ytdlp, args...)
 	cmd.Dir = dir
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return "", "", err
@@ -63,6 +71,20 @@ func RunDownload(ytdlp string, args []string, dir string, onLine func(string)) (
 	if err := cmd.Start(); err != nil {
 		return "", "", err
 	}
+	finished := make(chan struct{})
+	go func() {
+		select {
+		case <-stop:
+			pgid := cmd.Process.Pid // == pgid because Setpgid
+			_ = syscall.Kill(-pgid, syscall.SIGINT)
+			select {
+			case <-finished:
+			case <-time.After(3 * time.Second):
+				_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			}
+		case <-finished:
+		}
+	}()
 	var dest string
 	var stdoutBuf strings.Builder
 	sc := bufio.NewScanner(stdout)
@@ -80,6 +102,7 @@ func RunDownload(ytdlp string, args []string, dir string, onLine func(string)) (
 		onLine(line)
 	}
 	waitErr := cmd.Wait()
+	close(finished)
 	output := stdoutBuf.String() + stderr.String()
 	return dest, output, waitErr
 }
