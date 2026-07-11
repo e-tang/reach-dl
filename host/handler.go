@@ -49,6 +49,11 @@ func (h *Handler) Handle(req Request, stop <-chan struct{}) {
 	}
 	args := BuildArgs(port, jar, req.URL, req.UserAgent, req.Continue)
 	dest, output, err := h.RunDownload(ytdlp, args, h.DownloadsDir(), stop, func(line string) {
+		select {
+		case <-stop:
+			return // port closed; a write would only be dropped (or SIGPIPE us)
+		default:
+		}
 		if pct, ok := ParsePercent(line); ok {
 			h.Send(OutMsg{Type: MsgProgress, Percent: pct, Line: line})
 		}

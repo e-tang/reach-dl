@@ -139,7 +139,8 @@ func TestHandleInterruptedRunLogsButSendsNothing(t *testing.T) {
 	h, sent := newFakeHandler()
 	logged := ""
 	h.Log = func(e string) { logged = e }
-	h.RunDownload = func(_ string, _ []string, _ string, _ <-chan struct{}, _ func(string)) (string, string, error) {
+	h.RunDownload = func(_ string, _ []string, _ string, _ <-chan struct{}, onLine func(string)) (string, string, error) {
+		onLine("[download] 12.0% of 20MiB at 1MiB/s")
 		return "", "[download] 12.0% of 20MiB\n", errors.New("signal: interrupt")
 	}
 	stop := make(chan struct{})
