@@ -54,16 +54,23 @@ async function pump() {
   // Claim the item inside the serialized mutation: mutateQueue runs its fns
   // one at a time, so checking `active` and setting it in the same sync fn
   // makes the claim atomic — two concurrent pump() calls can't both take it.
-  await mutateQueue((queue) => {
-    if (active) return null;
-    item = nextRunnable(queue);
-    if (!item) return null;
-    active = { id: item.id, port: null };
-    return updateItem(queue, item.id, { status: STATUS.RUNNING, percent: 0 });
-  });
+  try {
+    await mutateQueue((queue) => {
+      if (active) return null;
+      item = nextRunnable(queue);
+      if (!item) return null;
+      active = { id: item.id, port: null };
+      return updateItem(queue, item.id, { status: STATUS.RUNNING, percent: 0 });
+    });
+  } catch (e) {
+    // Claim write failed: release the claim so the pump isn't silently wedged.
+    if (item && active && active.id === item.id && active.port === null) active = null;
+    throw e;
+  }
   if (!item || !active || active.id !== item.id) return;
   const fail = (detail) => {
     active = null;
+    notify("reach-dl", detail);
     return mutateQueue((q) => updateItem(q, item.id, {
       status: STATUS.ERROR,
       error: { code: "internal", detail, logPath: "" },
@@ -137,10 +144,12 @@ function finish(id, patch) {
 // (self-initiated disconnects don't fire it, and finish() clears `active`
 // before disconnecting, so normal completion returns early here).
 function onHostDisconnect(id) {
+  const err = chrome.runtime.lastError && chrome.runtime.lastError.message;
   if (!active || active.id !== id) return;
   active = null;
-  const err = chrome.runtime.lastError && chrome.runtime.lastError.message;
-  const detail = "Host disconnected. " + (err || "Is it installed? " + INSTALL_URL);
+  const needsInstallHint = !err || /not found|not installed/i.test(err);
+  const detail = "Host disconnected. " + (err || "") +
+    (needsInstallHint ? " Is it installed? " + INSTALL_URL : "");
   notify("reach-dl", detail);
   mutateQueue((q) => updateItem(q, id, {
     status: STATUS.ERROR,
@@ -165,20 +174,27 @@ async function enqueue(url, title) {
 
 // pause keeps the .part for resume; cancel just stops. Both work on the
 // active item (disconnect -> host kills yt-dlp) or a queued one (pure state).
+// The active check runs inside the serialized mutation — the same chain
+// pump() claims in — so a command can't slip between claim and connect.
 function pauseOrCancel(id, intent) {
-  if (active && active.id === id) {
-    const a = active;
-    active = null;
-    if (a.port) { try { a.port.disconnect(); } catch (e) { /* already gone */ } }
-  }
   const patch = intent === "pause"
     ? { status: STATUS.PAUSED, resume: true }
     : { status: STATUS.CANCELED };
-  return mutateQueue((q) => updateItem(q, id, patch)).then(pump);
+  return mutateQueue((q) => {
+    if (active && active.id === id) {
+      const a = active;
+      active = null;
+      if (a.port) { try { a.port.disconnect(); } catch (e) { /* already gone */ } }
+    }
+    return updateItem(q, id, patch);
+  }).then(pump);
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  handleCommand(msg).then(() => sendResponse({ ok: true }));
+  handleCommand(msg).then(
+    () => sendResponse({ ok: true }),
+    (e) => sendResponse({ ok: false, error: String((e && e.message) || e) })
+  );
   return true;
 });
 
@@ -196,8 +212,10 @@ async function handleCommand(msg) {
         updateItem(q, msg.id, { status: STATUS.QUEUED, resume: true, error: null }));
       return pump();
     case "remove":
-      if (active && active.id === msg.id) return; // panel never offers this
-      return mutateQueue((q) => removeItem(q, msg.id));
+      return mutateQueue((q) => {
+        if (active && active.id === msg.id) return null; // panel never offers this
+        return removeItem(q, msg.id);
+      });
     case "clearFinished":
       return mutateQueue((q) => clearFinished(q));
   }
@@ -239,8 +257,11 @@ function notify(title, message) {
 }
 
 // Boot: reconcile items orphaned by a worker restart, then resume pumping.
+// Note: reconcile() always returns a new array, so this mutation always
+// writes storage and re-applies the badge after an SW restart — don't
+// "optimize" it to skip no-op writes without preserving that.
 async function boot() {
   await mutateQueue((q) => reconcile(q));
   return pump();
 }
-boot();
+boot().catch(console.error);
