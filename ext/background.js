@@ -1,109 +1,233 @@
+// Service worker: owns the download queue. Single source of truth is
+// chrome.storage.session (survives worker restarts, dies with the browser —
+// by design, see docs/STATE.md §7 decision 1). The side panel is a pure view;
+// it sends {cmd,...} runtime messages handled here.
+//
+// One native connection per download attempt. Pause/cancel = disconnect the
+// port; the host sees stdin EOF and SIGINTs the yt-dlp process group, keeping
+// the .part file. Resume re-enqueues with continue:true. Cookies are read
+// fresh at dispatch (never stored). Wire strings mirror host/types.go.
+
+import {
+  STATUS, makeItem, nextRunnable, updateItem, removeItem,
+  clearFinished, reconcile, badgeFor,
+} from "./queue.js";
+import { errorText, INSTALL_URL } from "./errors.js";
+
 const HOST = "com.e_tang.reach_dl";
-const INSTALL_URL = "https://github.com/e-tang/reach-dl#install";
+const MENU_ID = "reach-dl-save";
 
-let busy = false;
+// --- queue storage -----------------------------------------------------
+// Mutations run through a promise chain so concurrent events (port messages,
+// panel commands) can't interleave their read-modify-write on storage.
 
-chrome.action.onClicked.addListener(async (tab) => {
-  if (busy) {
-    notify("reach-dl", "A download is already in progress.");
-    return;
-  }
-  if (!tab || !tab.url || !/^https?:/i.test(tab.url)) {
-    notify("reach-dl", "No downloadable page in this tab.");
-    return;
-  }
+let chain = Promise.resolve();
+
+function mutateQueue(fn) {
+  const next = chain.then(async () => {
+    const { queue = [] } = await chrome.storage.session.get("queue");
+    const updated = fn(queue);
+    if (updated) {
+      await chrome.storage.session.set({ queue: updated });
+      applyBadge(updated);
+    }
+  });
+  chain = next.catch(() => {});
+  return next;
+}
+
+function applyBadge(queue) {
+  const b = badgeFor(queue);
+  chrome.action.setBadgeText({ text: b.text });
+  chrome.action.setBadgeBackgroundColor({ color: b.color });
+}
+
+// --- active download ---------------------------------------------------
+// In-memory only: if the worker dies, the port dies with it, the host kills
+// yt-dlp, and boot() reconciles the stale "running" item to paused.
+
+let active = null; // { id, port } — port is null until connectNative succeeds
+
+async function pump() {
+  if (active) return;
+  let item = null;
+  // Claim the item inside the serialized mutation: mutateQueue runs its fns
+  // one at a time, so checking `active` and setting it in the same sync fn
+  // makes the claim atomic — two concurrent pump() calls can't both take it.
+  await mutateQueue((queue) => {
+    if (active) return null;
+    item = nextRunnable(queue);
+    if (!item) return null;
+    active = { id: item.id, port: null };
+    return updateItem(queue, item.id, { status: STATUS.RUNNING, percent: 0 });
+  });
+  if (!item || !active || active.id !== item.id) return;
+  const fail = (detail) => {
+    active = null;
+    return mutateQueue((q) => updateItem(q, item.id, {
+      status: STATUS.ERROR,
+      error: { code: "internal", detail, logPath: "" },
+    })).then(pump);
+  };
 
   let cookies = [];
   try {
-    const all = await chrome.cookies.getAll({ url: tab.url });
+    const all = await chrome.cookies.getAll({ url: item.url });
     cookies = all.map((c) => ({
       domain: c.domain, name: c.name, value: c.value, path: c.path,
       secure: c.secure, hostOnly: c.hostOnly, httpOnly: c.httpOnly,
       expirationDate: c.expirationDate, session: c.session,
     }));
   } catch (e) {
-    notify("reach-dl", "Couldn't read cookies: " + e.message);
-    return;
+    return fail("Couldn't read cookies: " + e.message);
   }
 
-  busy = true;
-  setBadge("…", "#888888");
+  // The user may have paused/canceled during the cookie read; the claim is
+  // gone then, and starting the host would orphan the download.
+  if (!active || active.id !== item.id) return;
 
   let port;
   try {
     port = chrome.runtime.connectNative(HOST);
   } catch (e) {
-    busy = false;
-    setBadge("✗", "#cc2222");
-    notify("reach-dl", "Native host not installed. Setup: " + INSTALL_URL);
+    return fail("Native host not installed. Setup: " + INSTALL_URL);
+  }
+  active.port = port;
+
+  port.onMessage.addListener((msg) => onHostMessage(item.id, msg));
+  port.onDisconnect.addListener(() => onHostDisconnect(item.id));
+
+  port.postMessage({
+    url: item.url,
+    cookies,
+    userAgent: navigator.userAgent,
+    continue: !!item.resume,
+  });
+}
+
+function onHostMessage(id, msg) {
+  if (msg.type === "progress") {
+    mutateQueue((q) => updateItem(q, id, {
+      percent: Number.isFinite(msg.percent) ? msg.percent : 0,
+    }));
+  } else if (msg.type === "done") {
+    finish(id, { status: STATUS.DONE, percent: 100, path: msg.path || "" });
+    notify("Saved to Downloads", msg.path || "");
+  } else if (msg.type === "error") {
+    finish(id, {
+      status: STATUS.ERROR,
+      error: { code: msg.code || "", detail: msg.detail || "", logPath: msg.logPath || "" },
+    });
+    if (msg.logPath) chrome.storage.session.set({ logPath: msg.logPath });
+    notify("reach-dl", errorText(msg.code, msg.detail, msg.logPath));
+  }
+}
+
+// finish handles a terminal host message for the active item.
+function finish(id, patch) {
+  const a = active;
+  if (a && a.id === id) {
+    active = null;
+    if (a.port) { try { a.port.disconnect(); } catch (e) { /* already gone */ } }
+  }
+  mutateQueue((q) => updateItem(q, id, patch)).then(pump);
+}
+
+// onHostDisconnect fires only when the HOST side goes away unexpectedly
+// (self-initiated disconnects don't fire it, and finish() clears `active`
+// before disconnecting, so normal completion returns early here).
+function onHostDisconnect(id) {
+  if (!active || active.id !== id) return;
+  active = null;
+  const err = chrome.runtime.lastError && chrome.runtime.lastError.message;
+  const detail = "Host disconnected. " + (err || "Is it installed? " + INSTALL_URL);
+  notify("reach-dl", detail);
+  mutateQueue((q) => updateItem(q, id, {
+    status: STATUS.ERROR,
+    error: { code: "internal", detail, logPath: "" },
+  })).then(pump);
+}
+
+// --- commands (from the panel, the toolbar, the context menu) -----------
+
+async function enqueue(url, title) {
+  if (!url || !/^https?:/i.test(url)) {
+    notify("reach-dl", "No downloadable page in this tab.");
     return;
   }
-
-  let terminated = false;
-  port.onMessage.addListener((msg) => {
-    if (msg.type === "progress") {
-      const pct = Number.isFinite(msg.percent) ? Math.round(msg.percent) : 0;
-      setBadge(pct + "%", "#888888");
-    } else if (msg.type === "done") {
-      terminated = true;
-      busy = false;
-      setBadge("✓", "#22aa22");
-      notify("Saved to Downloads", msg.path || "");
-      clearBadgeLater();
-    } else if (msg.type === "error") {
-      terminated = true;
-      busy = false;
-      setBadge("✗", "#cc2222");
-      notify("reach-dl", errorText(msg.code, msg.detail, msg.logPath));
-      clearBadgeLater();
-    }
+  await mutateQueue((q) => {
+    const dup = q.find((it) => it.url === url &&
+      (it.status === STATUS.QUEUED || it.status === STATUS.RUNNING));
+    return dup ? null : q.concat(makeItem(url, title, Date.now()));
   });
+  return pump();
+}
 
-  port.onDisconnect.addListener(() => {
-    busy = false;
-    if (terminated) return;
-    setBadge("✗", "#cc2222");
-    const err = chrome.runtime.lastError && chrome.runtime.lastError.message;
-    notify("reach-dl", "Host disconnected. " + (err || "Is it installed? " + INSTALL_URL));
-    clearBadgeLater();
-  });
+// pause keeps the .part for resume; cancel just stops. Both work on the
+// active item (disconnect -> host kills yt-dlp) or a queued one (pure state).
+function pauseOrCancel(id, intent) {
+  if (active && active.id === id) {
+    const a = active;
+    active = null;
+    if (a.port) { try { a.port.disconnect(); } catch (e) { /* already gone */ } }
+  }
+  const patch = intent === "pause"
+    ? { status: STATUS.PAUSED, resume: true }
+    : { status: STATUS.CANCELED };
+  return mutateQueue((q) => updateItem(q, id, patch)).then(pump);
+}
 
-  port.postMessage({ url: tab.url, cookies, userAgent: navigator.userAgent });
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  handleCommand(msg).then(() => sendResponse({ ok: true }));
+  return true;
 });
 
-function errorText(code, detail, logPath) {
-  switch (code) {
-    case "reach-off":
-      return "Turn TYO Reach ON, then click again.";
-    case "yt-dlp-missing":
-      return "yt-dlp isn't installed. Setup: " + INSTALL_URL;
-    case "bad-request":
-      return "Nothing to download on this page.";
-    default: {
-      let msg = "Download failed: " + (detail || "unknown error");
-      if (looksHttpError(detail)) {
-        msg += "\n· your yt-dlp may be out of date — run: yt-dlp -U";
-      }
-      if (logPath) {
-        msg += "\n· full log: " + logPath;
-      }
-      return msg;
-    }
+async function handleCommand(msg) {
+  switch (msg.cmd) {
+    case "enqueue":
+      return enqueue(msg.url, msg.title);
+    case "pause":
+      return pauseOrCancel(msg.id, "pause");
+    case "cancel":
+      return pauseOrCancel(msg.id, "cancel");
+    case "resume":
+    case "retry":
+      await mutateQueue((q) =>
+        updateItem(q, msg.id, { status: STATUS.QUEUED, resume: true, error: null }));
+      return pump();
+    case "remove":
+      if (active && active.id === msg.id) return; // panel never offers this
+      return mutateQueue((q) => removeItem(q, msg.id));
+    case "clearFinished":
+      return mutateQueue((q) => clearFinished(q));
   }
 }
 
-function looksHttpError(detail) {
-  return !!detail && /HTTP Error|Forbidden|\b4\d\d\b|\b5\d\d\b/.test(detail);
-}
+// --- entry points --------------------------------------------------------
 
-function setBadge(text, color) {
-  chrome.action.setBadgeText({ text });
-  chrome.action.setBadgeBackgroundColor({ color });
-}
+chrome.action.onClicked.addListener((tab) => {
+  // sidePanel.open must be called inside the user gesture — no await first.
+  if (tab && tab.windowId !== undefined) {
+    chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+  }
+  enqueue(tab && tab.url, tab && tab.title);
+});
 
-function clearBadgeLater() {
-  setTimeout(() => chrome.action.setBadgeText({ text: "" }), 8000);
-}
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.create({
+    id: MENU_ID,
+    title: "Save with reach-dl",
+    contexts: ["page", "link", "video"],
+  });
+});
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId !== MENU_ID) return;
+  if (tab && tab.windowId !== undefined) {
+    chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+  }
+  enqueue(info.linkUrl || info.srcUrl || info.pageUrl, tab && tab.title);
+});
 
 function notify(title, message) {
   chrome.notifications.create({
@@ -113,3 +237,10 @@ function notify(title, message) {
     message: message || "",
   });
 }
+
+// Boot: reconcile items orphaned by a worker restart, then resume pumping.
+async function boot() {
+  await mutateQueue((q) => reconcile(q));
+  return pump();
+}
+boot();
