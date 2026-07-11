@@ -1,9 +1,9 @@
 # reach-dl — current state (handoff)
 
-**Last updated:** 2026-07-10
+**Last updated:** 2026-07-12
 **Repo:** `github.com/e-tang/reach-dl` (public, personal/community — deliberately *not* under the TYO Reach brand)
-**Local checkout:** `/data/tyolab/node/reach-dl`, branch `main`
-**Push state:** the **one-click downloader** is pushed (`origin/main` @ `306faa5`). The **error-visibility pass** is merged to local `main` but **not yet pushed** (local `main` is ~9 commits ahead of `origin`). Push with `git push origin main` when ready — it publishes publicly.
+**Local checkout:** `/data/tyolab/node/reach-dl`, branch `main` (feature work happens on `feat/*` branches, merged locally with `--no-ff`)
+**Push state:** the **one-click downloader** is pushed (`origin/main` @ `306faa5`). The **error-visibility pass** is merged to local `main` but not yet pushed. The **side panel + queue + pause/resume pass** is complete on `feat/side-panel-queue` and about to be merged to local `main` — not yet pushed either. Push with `git push origin main` when ready — it publishes publicly.
 
 This document is the single-page orientation for anyone (human or agent) resuming work. Authoritative design/plan docs are under `docs/superpowers/` (linked below).
 
@@ -11,51 +11,69 @@ This document is the single-page orientation for anyone (human or agent) resumin
 
 ## 1. What it is
 
-A **one-click, local, private** video downloader for [TYO Reach](https://reach.tyo.com.au) users. A sideloaded Chromium extension adds a toolbar button; clicking it downloads the video on the current page — through the user's Reach proxy, using their own site cookies, entirely on their own machine.
+A **local, private download manager** for [TYO Reach](https://reach.tyo.com.au) users. A sideloaded Chromium extension adds a side panel with a queue; the toolbar button (or a "Save with reach-dl" context-menu entry) queues the video on the current page/link — downloaded through the user's Reach proxy, using their own site cookies, entirely on their own machine.
 
-**Core principle — local-only:** the page URL and cookies go *browser → local OS pipe → `yt-dlp`*, never over a network. There is **no server, no broker, no daemon**. The browser launches a short-lived Go host over native messaging; the host runs the user-installed `yt-dlp` and exits. This is the product's privacy story, not an implementation accident.
+**Core principle — local-only:** the page URL and cookies go *browser → local OS pipe → `yt-dlp`*, never over a network. There is **no server, no broker, no daemon**. The browser launches a short-lived Go host over native messaging for each download attempt; the host runs the user-installed `yt-dlp` and exits. This is the product's privacy story, not an implementation accident.
 
 `yt-dlp` is **user-installed** on `PATH` — the project never bundles or fetches it (deliberate, for liability distance; see §8).
 
 ## 2. Architecture
 
-Three components, one additive wire contract, no persistent processes.
+Three components — the service worker owns the queue, the panel is a pure view, the host runs one download per native connection — one additive wire contract, no persistent processes.
 
 ```
-[toolbar click]
-   ext/background.js (MV3 service worker)
-     reads: active-tab URL + that URL's cookies + navigator.userAgent
-        │  chrome.runtime.connectNative("com.e_tang.reach_dl")   (stdio pipe, no port)
+[toolbar click / context menu]  ──▶  ext/background.js (MV3 service worker)
+   owns the queue: chrome.storage.session, key "queue" (survives SW restarts,
+   dies with the browser by design)
+   sequential worker (ext/queue.js is the pure, unit-tested state machine):
+   for the item at the head of the queue —
+     reads cookies fresh: chrome.cookies.getAll({url})     (never stored)
+        │  chrome.runtime.connectNative("com.e_tang.reach_dl")   (one connection per attempt)
         ▼
-   host/  (Go, ~/.local/bin/reach-dl-host)
+   host/  (Go, ~/.local/bin/reach-dl-host) — serve() loop (host/serve.go)
      resolve Reach proxy port (env REACH_PROXY_PORT → TYOReach config http_port → 8082)
      verify proxy listening; write teleported cookies to a temp Netscape jar (0600, deleted after)
-     run: yt-dlp --proxy http://127.0.0.1:<port> --cookies <jar> [--user-agent <ua>] --newline <url>
+     run: yt-dlp --proxy http://127.0.0.1:<port> --cookies <jar> [--continue] [--user-agent <ua>] --newline <url>
      append full run output to the log; stream progress/done/error back up the pipe
         ▼
    file → ~/Downloads;  cookies never leave the machine
+
+[ext/panel.html/js — side panel]  ── pure view: renders chrome.storage.session
+   via chrome.storage.onChanged, sends {cmd,id} runtime messages (enqueue via
+   toolbar/context-menu; pause/resume/cancel/retry/remove/clearFinished from
+   the panel) back to the service worker. No queue state of its own.
 ```
 
-- **No side panel / no queue / no pause-resume yet.** Today it is a single toolbar button that downloads the current tab immediately, with a one-at-a-time busy guard, a status badge, and notifications. (The panel/queue/pause-resume design is banked — see §7.)
+- **Pause = disconnect.** The panel's Pause (or Cancel) sends a command; the service worker calls `port.disconnect()` on that item's native connection. `serve()` sees stdin EOF, SIGINTs the whole `yt-dlp` process group (`Setpgid`, so ffmpeg children die too), escalating to SIGKILL after a 3s grace — this keeps the `.part` file. Cancel is the same mechanism, just a different terminal status; it also keeps the `.part` (reach-dl never deletes files).
+- **Resume** re-enqueues the item with `resume:true`; the worker sends `"continue": true` on the next connection, and yt-dlp's `--continue` picks the `.part` file back up.
+- **Sequential by design.** One native connection — and one running `yt-dlp` — at a time; the Reach gateway is single-instance, tuned for browsing not bulk transfer. Concurrency is deliberately deferred (§7).
+- **Cookies never stored.** Not in the queue item, not on disk, not in `chrome.storage.session` — `chrome.cookies.getAll({url})` is called fresh at the moment an item is dispatched (needs no open tab).
+- **Queue is browser-session-lived.** On SW restart, `reconcile()` (in `ext/queue.js`) turns any stale `running` item into `paused`+`resume:true` — the old worker's port died with it, so the host already killed its child.
 - **install/install-host.sh** builds the host and registers the native-messaging manifest per Chromium-family browser.
 
 ## 3. File map
 
 | Path | Responsibility |
 | --- | --- |
-| `ext/manifest.json` | MV3 manifest. Permissions `cookies`, `nativeMessaging`, `notifications`; `host_permissions: ["<all_urls>"]` (needed to read cookies for any video site). |
-| `ext/background.js` | Service worker: on click → collect `{url, cookies, userAgent}` → `connectNative` → badge/notification status. Busy guard prevents overlapping downloads. |
+| `ext/manifest.json` | MV3 manifest, v0.2.0. Permissions `cookies`, `nativeMessaging`, `notifications`, `storage`, `sidePanel`, `contextMenus`; `host_permissions: ["<all_urls>"]`; `background.service_worker` is now a module; `side_panel.default_path = panel.html`. |
+| `ext/background.js` | Service worker: owns the queue in `chrome.storage.session`; sequential worker (dispatch/pause/cancel/resume); reads cookies fresh per dispatch; one `connectNative` per download attempt; context-menu + toolbar entry points; badge; notifications; reconciles stale `running` items on boot. |
+| `ext/queue.js` | New — pure queue state machine (no `chrome.*` calls): `makeItem`, `nextRunnable`, `updateItem`, `removeItem`, `clearFinished`, `reconcile`, `summarize`, `badgeFor`. Shared by the service worker and `node --test`. |
+| `ext/errors.js` | New — `errorText(code, detail, logPath)`, extracted so the service worker (notifications) and the panel (error rows) render identical messages; mirrors `host/types.go` error codes. |
+| `ext/panel.html` / `ext/panel.css` / `ext/panel.js` | New — the side panel: renders the queue from `chrome.storage.session` via `onChanged`, sends `{cmd,id}` runtime messages for pause/resume/cancel/retry/remove/clearFinished. No state of its own. |
+| `ext/package.json` | New — `{"type":"module"}` so `node --test` treats `ext/*.js` as ES modules; ignored by Chrome. |
+| `ext/queue.test.js` / `ext/errors.test.js` | New — `node --test` unit tests for `queue.js` and `errors.js` (14 tests total). |
 | `ext/icons/` | Toolbar icons (48/128 PNG). |
-| `host/main.go` | Native-messaging stdin/stdout loop; wires real dependencies into `Handler`. |
-| `host/handler.go` | Orchestrates one request (injectable deps for testing); logs every run; on failure surfaces the `ERROR:` line + log path. |
-| `host/types.go` | Wire types: `Request{url,cookies,userAgent}`, `OutMsg{type,percent,line,path,code,detail,logPath}`, `Cookie`, and the `Msg*`/`Code*` constants (single-sourced wire strings). |
+| `host/main.go` | Wires real dependencies into `Handler`; hands the stdin reader to `serve()`; ignores SIGPIPE. |
+| `host/serve.go` | New — the native-messaging serve loop: reads one framed request, runs `Handle` synchronously while a watcher goroutine reads ahead for EOF (closes the request's stop channel, kills the download) or a next frame (rejected as "busy" via a short grace window if it arrives mid-run — the real extension never does this). |
+| `host/handler.go` | Orchestrates one request (injectable deps for testing) with a `stop <-chan struct{}`; logs every run; a run interrupted by pause/cancel is logged ("interrupted (pause/cancel)") and sends nothing (port already closed); gates progress sends once `stop` fires to avoid a SIGPIPE race. |
+| `host/types.go` | Wire types: `Request{url,cookies,userAgent,continue}`, `OutMsg{type,percent,line,path,code,detail,logPath}`, `Cookie`, and the `Msg*`/`Code*` constants (single-sourced wire strings). |
 | `host/nativemsg.go` | 4-byte little-endian length-prefixed framing (read/write). |
 | `host/config.go` | Proxy-port resolution + TYOReach config path + `~/Downloads`. |
 | `host/cookies.go` | Chrome cookie → Netscape `cookies.txt` jar (0600). |
 | `host/proxy.go` | "Is the Reach proxy listening?" TCP check. |
-| `host/runner.go` | `BuildArgs` (incl. `--user-agent`), `RunDownload` (returns dest + full output + exit err), `ParsePercent`, `ErrorLine`. |
+| `host/runner.go` | `BuildArgs` (incl. `--continue`, `--user-agent`); `RunDownload` is cancelable — starts the child with `Setpgid: true` and, on `stop`, SIGINTs the process group (keeps the `.part`), SIGKILL after a 3s grace; `ParsePercent`, `ErrorLine`. |
 | `host/logging.go` | `LogPath()` (OS-specific) + best-effort size-capped `AppendLog()`. |
-| `host/*_test.go` | 37 unit tests (framing, config, cookies, proxy, runner incl. a real-subprocess test, handler with fakes, logging). |
+| `host/*_test.go` | 45 unit tests (framing, config, cookies, proxy, runner incl. a real-subprocess kill test, handler with fakes incl. the interrupted-run path, `serve()` incl. EOF-mid-run and busy-rejection, logging) — `go test -race`. |
 | `install/install-host.sh` | `install-host.sh <EXTENSION_ID>` — builds host → `~/.local/bin/reach-dl-host`, writes native-messaging manifests. |
 | `reach-dl` | Pre-existing bash CLI wrapper (`yt-dlp` through the Reach proxy). The Go host mirrors its port-resolution logic. |
 | `README.md` | User-facing install/usage + troubleshooting. |
@@ -64,21 +82,24 @@ Three components, one additive wire contract, no persistent processes.
 
 Native messaging: **4-byte little-endian length prefix + UTF-8 JSON**, both directions. Host name: `com.e_tang.reach_dl`.
 
-**Extension → host** (one per click):
+**Extension → host** (one request per `connectNative` connection — the extension always opens a fresh connection per download attempt):
 ```json
 { "url": "https://…",
   "cookies": [ { "domain","name","value","path","secure","hostOnly","httpOnly","expirationDate","session" } ],
-  "userAgent": "Mozilla/5.0 …" }
+  "userAgent": "Mozilla/5.0 …",
+  "continue": true }
 ```
-`userAgent` is optional; absent → host omits `--user-agent` (unchanged behavior).
+`userAgent` is optional; absent → host omits `--user-agent` (unchanged behavior). `continue` is new, optional, and additive: absent/false → unchanged behavior; `true` → the host appends `--continue` so yt-dlp resumes the `.part` file left by a paused/canceled/interrupted run. Sent by the extension only when resuming an item (`resume:true` in the queue).
 
-**Host → extension** (zero+ `progress`, then one terminal `done`/`error`):
+**Connection lifecycle:** one request per connection. Disconnecting the port (extension-initiated, for pause/cancel, or the browser closing) is observed by the host's `serve()` loop as stdin EOF; EOF while a request is running kills the `yt-dlp` process group (SIGINT, then SIGKILL after a 3s grace) and the host exits — nothing is sent back, since nobody is listening. `serve()` still supports multiple sequential requests on one connection (kept for compatibility/tests), but the real extension only ever sends one.
+
+**Host → extension** (zero+ `progress`, then one terminal `done`/`error` — or nothing, if the connection was killed via EOF):
 ```json
 { "type": "progress", "percent": 42.3, "line": "[download] 42.3% …" }
 { "type": "done", "path": "/home/u/Downloads/Title.mp4" }
 { "type": "error", "code": "download-failed", "detail": "ERROR: … 403 Forbidden", "logPath": "~/.local/share/reach-dl/reach-dl.log" }
 ```
-Error `code` ∈ `reach-off | yt-dlp-missing | bad-request | download-failed | internal`.
+Error `code` ∈ `reach-off | yt-dlp-missing | bad-request | download-failed | internal`. Framing and message types are otherwise unchanged from the one-click-downloader pass.
 
 ## 5. Build / install / test
 
@@ -86,8 +107,9 @@ Error `code` ∈ `reach-off | yt-dlp-missing | bad-request | download-failed | i
 # Host tests (from repo root)
 cd host && gofmt -l . && go vet ./... && go test -race ./...   # all green, race-clean
 
-# Extension syntax
-node --check ext/background.js
+# Extension tests + syntax
+cd ext && node --test                               # queue.js + errors.js, 14 tests
+node --check background.js && node --check panel.js
 
 # Install (one-time, per machine):
 #  1. install yt-dlp on PATH:  https://github.com/yt-dlp/yt-dlp#installation  (keep current: yt-dlp -U)
@@ -95,9 +117,17 @@ node --check ext/background.js
 #  3. ./install/install-host.sh <EXTENSION_ID>    # builds host + writes manifests; restart browser
 ```
 
-**Still pending (needs a real browser + GUI — cannot be done by a headless agent):** the end-to-end browser smoke test — load unpacked, run the installer with the real extension ID, turn Reach on, click the button, confirm a file lands in `~/Downloads`, and confirm failure notifications show the real error + log path.
+**Still pending (needs a real browser + GUI — cannot be done by a headless agent):** the end-to-end browser smoke test. With the extension reloaded (manifest changed) and `install-host.sh` re-run:
 
-## 6. What's shipped (two passes)
+- Enqueue two videos (toolbar button on one tab, context menu on another) and confirm they process **sequentially** — the second doesn't start until the first finishes.
+- **Pause** a running download, confirm the `.part` file stays in `~/Downloads` and the row shows "Paused — resumable"; hit **Resume** and confirm it picks up (not restarts) and completes.
+- **Cancel** a running download; confirm the `.part` stays and the row moves to a removable terminal state.
+- **Cancel-while-starting** — cancel an item in the moment between dispatch and the host connecting (before the first progress line); confirm no orphaned `yt-dlp` process and the row settles cleanly.
+- Force an **error** (e.g. a bad URL) and confirm the row shows the real `yt-dlp` error plus the log path, matching the notification text.
+- Confirm the **context menu** entry ("Save with reach-dl") appears on page/link/video right-clicks and enqueues correctly.
+- Close the side panel while a download is running and confirm it **keeps downloading** — reopen the panel and see it progressed or completed.
+
+## 6. What's shipped (three passes)
 
 1. **One-click downloader** (merged + pushed). Extension + Go host + installer + README.
    - Spec: `docs/superpowers/specs/2026-07-10-reach-dl-one-click-downloader-design.md`
@@ -105,26 +135,24 @@ node --check ext/background.js
 2. **Error visibility & reliability** (merged, not yet pushed). Surfaces `yt-dlp`'s real `ERROR:` line (not a misleading tail); a capped run log at `~/.local/share/reach-dl/reach-dl.log` (macOS `~/Library/Logs/reach-dl/`); **User-Agent teleport** → `--user-agent` (keeps Cloudflare `cf_clearance` valid); `yt-dlp -U` staleness hint on HTTP/403 failures.
    - Spec: `docs/superpowers/specs/2026-07-10-reach-dl-error-visibility-design.md`
    - Plan: `docs/superpowers/plans/2026-07-10-reach-dl-error-visibility.md`
+3. **Side panel + queue + pause/resume** (`feat/side-panel-queue`, complete and about to be merged locally, not yet pushed). Turns the one-shot toolbar button into a download manager: side panel with per-item progress/status/controls, a sequential browser-session queue owned by the service worker, pause/resume/cancel (kill the process group / `--continue`), and a "Save with reach-dl" context-menu entry. See §2 for the architecture and §4 for the wire-contract addition.
+   - Spec: `docs/superpowers/specs/2026-07-12-reach-dl-side-panel-queue-design.md`
+   - Plan: `docs/superpowers/plans/2026-07-12-reach-dl-side-panel-queue.md`
 
-## 7. Deferred / next: side panel + queue + pause-resume
+## 7. Deferred / next
 
-Design was brainstormed and its key decisions approved, but **no spec file exists yet** — capture is here. When resuming, write it up as a proper spec (`docs/superpowers/specs/…-side-panel-queue-design.md`) → plan → build (subagent-driven).
+The panel/queue/pause-resume round (§6.3) is built. Next, in likely order:
 
-**Approved decisions:**
-1. **Browser-lifetime** — the extension owns the queue (in `chrome.storage.session`, so cookies never hit disk); downloads run while the extension is open. **No background daemon** (preserves §1). Closing the browser pauses the queue; `.part` files on disk let it resume.
-2. **Sequential** — one download at a time (the Reach gateway is single-instance, tuned for browsing not bulk).
-3. **Pause = kill + `--continue`** — pause disconnects the active download's port (host kills its `yt-dlp` child; `.part` kept), worker advances; resume re-enqueues with `--continue`.
-4. **Side panel primary** (`chrome.sidePanel`); the toolbar button opens it and enqueues the current tab.
-
-**Host changes it will need:** kill the `yt-dlp` child on port disconnect / stdin EOF (today it runs to completion); accept a `continue` bool → append `--continue`.
-
-**Already landed toward it (from the error-visibility pass):** the run log and the `userAgent` field — the panel should *render* the log/errors this pass already produces and reuse `userAgent`. Nothing there needs redoing.
+1. **Quality/format selection.** A new wire request type (host runs `yt-dlp -J`/`-F` to list formats) and a picker in the panel row before an item is confirmed into the queue. This is a wire-contract addition and a new UI surface — wants its own spec before implementation.
+2. **Detection badge + count.** A content script that sniffs `<video>` tags / HLS manifests on the page to light up the toolbar icon proactively (the way Video DownloadHelper does), rather than requiring the user to already know there's something to save. Big new surface (`content_scripts` on `<all_urls>`) and only ever heuristic — yt-dlp remains the real arbiter of what's actually downloadable. Needs its own design pass.
+3. **Concurrency > 1.** Deliberately out of scope while the Reach gateway is single-instance (tuned for browsing, not parallel bulk transfer). Revisit only if the gateway's constraints change.
 
 ## 8. Known limitations & posture
 
-- **MV3 service-worker lifetime.** The download runs in the host process (independent of the browser), so if the service worker is killed during a long *silent* phase the file still completes — only the toolbar badge may stick on `…`. Cosmetic; documented in README. (The panel round can add a host heartbeat if desired.)
+- **MV3 service-worker lifetime.** An open native-messaging port keeps the service worker alive for the duration of a download in Chrome ≥ 110's extended lifetimes, so the common case is fine. If the SW is nonetheless killed/restarted mid-download (rarer, but possible during a long idle phase), the port dies with it, the host observes EOF and kills its `yt-dlp` child (`.part` kept), and on the next SW wakeup `reconcile()` marks that queue item `paused`+`resume:true` — the user sees "Paused — resumable" and can hit Resume. Documented in README.
+- **Session queue dies with the browser, by design.** `chrome.storage.session` is browser-lifetime, not persisted to disk — closing the browser drops the whole queue. This is intentional (matches the local-only, no-daemon posture in §1): any `.part` file already on disk survives, so re-adding the same URL after restart resumes it via `--continue` rather than starting over.
 - **Log is a single capped file** (256 KB; reset to empty when over cap — not rolling history). Contains video/CDN URLs (short-lived tokens), **never cookie values**. Local-only.
-- **`<all_urls>` host permission** is required to read cookies for arbitrary video sites; documented as the security surface. Cookies go only to the local host + `yt-dlp`.
+- **`<all_urls>` host permission** is required to read cookies for arbitrary video sites; documented as the security surface. Cookies go only to the local host + `yt-dlp`, and are read fresh at dispatch — never stored in the queue or on disk.
 - **Liability posture (design constraint, not legal advice):** framing stays neutral ("save the video you're watching", legitimate uses first — never "download YouTube"); the whole stack lives under `e-tang/reach-dl`, off the TYO brand; `yt-dlp` is user-installed, never bundled/fetched. A real IP lawyer should review before any wide launch.
 - **Common failure = stale `yt-dlp`.** A `403`/HTTP error is most often fixed by `yt-dlp -U`. For Cloudflare-fronted sites, the UA teleport keeps `cf_clearance` valid where the bare CLI often can't.
 

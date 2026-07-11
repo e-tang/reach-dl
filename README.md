@@ -52,13 +52,15 @@ REACH_DL_COOKIES_BROWSER=brave reach-dl "https://www.youtube.com/watch?v=..."
 - **Speed.** The gateway is tuned for browsing, not bulk transfer. If a large
   download struggles, add `--concurrent-fragments 1`.
 
-## One-click browser download (optional)
+## Browser download manager (optional)
 
-A sideloaded Chromium extension adds a toolbar button that saves the video on
-the current page — locally, through your Reach proxy, using your own login.
-Nothing leaves your machine: the page URL and your site cookies go straight to a
-local helper that runs `yt-dlp` on your own computer. There is no server or
-message broker — the browser launches the helper directly over a local pipe.
+A sideloaded Chromium extension adds a side-panel download manager. Click the
+toolbar button — or right-click a page, a link, or a video and choose **"Save
+with reach-dl"** — to queue the video for download, locally, through your
+Reach proxy, using your own login. Nothing leaves your machine: the page URL
+and your site cookies go straight to a local helper that runs `yt-dlp` on your
+own computer. There is no server or message broker — the browser launches the
+helper directly over a local pipe, one connection per download.
 
 **Legitimate uses only** — your own uploads, Creative Commons, public-domain, or
 fair-use clips. Respect each site's terms and copyright.
@@ -73,32 +75,63 @@ fair-use clips. Respect each site's terms and copyright.
 3. **Install the native host:** with Go installed, run
    `./install/install-host.sh <EXTENSION_ID>`. Restart the browser.
 
+**Upgrading from an older reach-dl?** The manifest changed (side panel, new
+permissions) — reload the unpacked extension from `chrome://extensions`
+(*Developer mode* → the reload icon on the reach-dl card), then re-run
+`./install/install-host.sh <EXTENSION_ID>` to rebuild the host binary.
+
 ### Use
 
-Turn TYO Reach **on**, open a video page, and click the toolbar button. The badge
-shows progress; the file lands in your `Downloads` folder.
+Turn TYO Reach **on**, open a video page, and click the toolbar button — it
+opens the side panel and adds the page to the queue. You can also right-click
+a page, a link, or a video and choose **"Save with reach-dl"**.
+
+Downloads run **one at a time** — the Reach gateway is single-instance, tuned
+for browsing rather than bulk transfer — so add as many videos as you like and
+they process in order. Each row in the panel shows a title, status, and
+progress bar, with controls that change with status: **Pause**/**Cancel**
+while running, **Resume**/**Remove** once paused, **Retry**/**Remove** on
+error, **Remove** otherwise. A "Clear finished" button in the footer sweeps
+done/error/canceled rows; the footer also shows the run-log path.
+
+- **Pause** disconnects the download; the host stops `yt-dlp` but leaves the
+  partial `.part` file in `~/Downloads`. **Resume** picks that `.part` file up
+  where it left off (`yt-dlp --continue`).
+- **Cancel** also keeps the `.part` file — reach-dl never deletes files on
+  disk, so a canceled (or paused) download is always resumable by re-adding
+  the same URL.
+- **Downloads keep going with the panel closed** — the panel is just a view;
+  the service worker drives the queue.
+- **The queue itself lives only for the current browser session** (it's kept
+  in memory/session storage, never written to disk, and never contains your
+  cookies). Closing the browser drops the queue, but any `.part` file already
+  on disk stays put — re-add the same URL after restarting and the download
+  resumes from the `.part` file instead of starting over.
 
 ### Notes
 
 - **Same machine only, by design.** Your cookies (login tokens) never travel over
   a network — they go browser → local pipe → `yt-dlp`. There's no server or
-  broker involved.
+  broker involved, and cookies are never written to the queue or to disk —
+  they're read fresh from the browser at the moment each download starts.
 - **Cookie access.** To authenticate a download the extension reads cookies for
   the site you're on, so it requests broad host access (`<all_urls>`). Those
   cookies are sent only to the local helper and `yt-dlp` on your own machine —
   never over the network, never to any TYO service.
-- **Progress badge caveat.** The download runs in the local helper, independent
-  of the browser. If a download has a long *silent* phase (e.g. a slow
-  post-processing/merge step), the toolbar badge may stay on `…` even though the
-  file still finishes correctly in your `Downloads` folder.
+- **Progress caveat.** The download runs in the local helper, independent of
+  the browser. If the service worker restarts mid-download (Chrome can do this
+  during a long idle/silent phase), the panel may briefly show that item as
+  "Paused — resumable" even though the file already finished or is still being
+  written by the helper; reopening the panel or re-checking `~/Downloads`
+  clears it up.
 - **Data quota.** Downloads through Reach count against your plan and videos are
   big — only proxy the ones that are actually geo-blocked.
-- **"yt-dlp isn't installed"** in a notification means step 1 above is missing.
-- **When a download fails.** The notification shows `yt-dlp`'s actual error and a
-  link to the full log at `~/.local/share/reach-dl/reach-dl.log` (macOS:
-  `~/Library/Logs/reach-dl/reach-dl.log`). Most `403`/HTTP failures are just a
-  stale `yt-dlp` — run `yt-dlp -U` first. For Cloudflare-fronted sites the
-  extension sends your browser's User-Agent alongside your cookies, so
+- **"yt-dlp isn't installed"** on a queue row (or in a notification) means step 1 above is missing.
+- **When a download fails.** The error row and the notification show `yt-dlp`'s
+  actual error and a link to the full log at `~/.local/share/reach-dl/reach-dl.log`
+  (macOS: `~/Library/Logs/reach-dl/reach-dl.log`). Most `403`/HTTP failures are just a
+  stale `yt-dlp` — run `yt-dlp -U` first, then hit **Retry**. For Cloudflare-fronted
+  sites the extension sends your browser's User-Agent alongside your cookies, so
   `cf_clearance` stays valid automatically.
 
 ## License

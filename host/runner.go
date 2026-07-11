@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 )
 
 var percentRe = regexp.MustCompile(`\[download\]\s+([0-9]+(?:\.[0-9]+)?)%`)
@@ -17,12 +19,17 @@ var mergeRe = regexp.MustCompile(`^\[Merger\] Merging formats into "(.+)"$`)
 // BuildArgs builds the yt-dlp argument list for a proxied, cookie-authenticated
 // download. --newline makes progress emit one line per update (parseable). A
 // non-empty userAgent is passed as --user-agent so cookies bound to the
-// browser's UA (e.g. Cloudflare cf_clearance) stay valid.
-func BuildArgs(port int, jar, url, userAgent string) []string {
+// browser's UA (e.g. Cloudflare cf_clearance) stay valid. cont adds
+// --continue to resume a .part file from a paused download (yt-dlp's default,
+// made explicit so user config can't override it).
+func BuildArgs(port int, jar, url, userAgent string, cont bool) []string {
 	args := []string{
 		"--proxy", fmt.Sprintf("http://127.0.0.1:%d", port),
 		"--cookies", jar,
 		"--newline",
+	}
+	if cont {
+		args = append(args, "--continue")
 	}
 	if userAgent != "" {
 		args = append(args, "--user-agent", userAgent)
@@ -46,9 +53,15 @@ func ParsePercent(line string) (float64, bool) {
 // RunDownload executes yt-dlp in dir, calling onLine for each stdout line. It
 // returns the best-guess output file path, the full combined stdout+stderr
 // (for logging), and yt-dlp's exit error (nil on success).
-func RunDownload(ytdlp string, args []string, dir string, onLine func(string)) (string, string, error) {
+//
+// Closing stop kills the child's whole process group — yt-dlp plus any
+// ffmpeg it spawned — with SIGINT (yt-dlp's interrupt handling keeps the
+// .part file for resume), escalating to SIGKILL after a 3s grace. A nil stop
+// channel disables cancellation.
+func RunDownload(ytdlp string, args []string, dir string, stop <-chan struct{}, onLine func(string)) (string, string, error) {
 	cmd := exec.Command(ytdlp, args...)
 	cmd.Dir = dir
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return "", "", err
@@ -58,6 +71,20 @@ func RunDownload(ytdlp string, args []string, dir string, onLine func(string)) (
 	if err := cmd.Start(); err != nil {
 		return "", "", err
 	}
+	finished := make(chan struct{})
+	go func() {
+		select {
+		case <-stop:
+			pgid := cmd.Process.Pid // == pgid because Setpgid
+			_ = syscall.Kill(-pgid, syscall.SIGINT)
+			select {
+			case <-finished:
+			case <-time.After(3 * time.Second):
+				_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			}
+		case <-finished:
+		}
+	}()
 	var dest string
 	var stdoutBuf strings.Builder
 	sc := bufio.NewScanner(stdout)
@@ -75,6 +102,7 @@ func RunDownload(ytdlp string, args []string, dir string, onLine func(string)) (
 		onLine(line)
 	}
 	waitErr := cmd.Wait()
+	close(finished)
 	output := stdoutBuf.String() + stderr.String()
 	return dest, output, waitErr
 }

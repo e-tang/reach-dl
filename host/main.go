@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
+	"sync"
+	"syscall"
 )
 
 func portMsg(port int) string {
@@ -13,12 +16,23 @@ func portMsg(port int) string {
 }
 
 func main() {
+	// A progress write can hit a just-closed stdout (port disconnected);
+	// without this the runtime re-raises SIGPIPE fatally and the host dies
+	// before it can SIGINT the yt-dlp process group.
+	signal.Ignore(syscall.SIGPIPE)
+
 	in := bufio.NewReader(os.Stdin)
+	var sendMu sync.Mutex
 	send := func(m OutMsg) {
 		b, err := json.Marshal(m)
 		if err != nil {
 			return
 		}
+		// The watcher's busy rejection and the handler's progress sends run on
+		// different goroutines; WriteMessage does two Writes (length, payload),
+		// so interleaved calls would corrupt the frame stream.
+		sendMu.Lock()
+		defer sendMu.Unlock()
 		_ = WriteMessage(os.Stdout, b)
 	}
 	h := &Handler{
@@ -42,16 +56,5 @@ func main() {
 		LogPath:      LogPath,
 		Send:         send,
 	}
-	for {
-		msg, err := ReadMessage(in)
-		if err != nil {
-			return // EOF: browser closed the pipe
-		}
-		var req Request
-		if err := json.Unmarshal(msg, &req); err != nil {
-			send(OutMsg{Type: MsgError, Code: CodeBadRequest, Detail: err.Error()})
-			continue
-		}
-		h.Handle(req)
-	}
+	serve(in, h.Handle, send)
 }

@@ -5,11 +5,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestBuildArgsNoUserAgent(t *testing.T) {
-	got := BuildArgs(8082, "/tmp/j.txt", "https://v/watch?v=1", "")
+	got := BuildArgs(8082, "/tmp/j.txt", "https://v/watch?v=1", "", false)
 	want := []string{
 		"--proxy", "http://127.0.0.1:8082",
 		"--cookies", "/tmp/j.txt",
@@ -22,12 +24,26 @@ func TestBuildArgsNoUserAgent(t *testing.T) {
 }
 
 func TestBuildArgsWithUserAgent(t *testing.T) {
-	got := BuildArgs(8082, "/tmp/j.txt", "https://v/1", "Mozilla/5.0 (X11)")
+	got := BuildArgs(8082, "/tmp/j.txt", "https://v/1", "Mozilla/5.0 (X11)", false)
 	want := []string{
 		"--proxy", "http://127.0.0.1:8082",
 		"--cookies", "/tmp/j.txt",
 		"--newline",
 		"--user-agent", "Mozilla/5.0 (X11)",
+		"https://v/1",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+}
+
+func TestBuildArgsWithContinue(t *testing.T) {
+	got := BuildArgs(8082, "/tmp/j.txt", "https://v/1", "", true)
+	want := []string{
+		"--proxy", "http://127.0.0.1:8082",
+		"--cookies", "/tmp/j.txt",
+		"--newline",
+		"--continue",
 		"https://v/1",
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -93,7 +109,7 @@ func TestRunDownloadCapturesOutputAndExit(t *testing.T) {
 	if err := os.WriteFile(script, []byte(body), 0700); err != nil {
 		t.Fatal(err)
 	}
-	dest, output, err := RunDownload(script, nil, dir, func(string) {})
+	dest, output, err := RunDownload(script, nil, dir, nil, func(string) {})
 	if err == nil {
 		t.Fatal("expected non-zero exit error")
 	}
@@ -106,5 +122,43 @@ func TestRunDownloadCapturesOutputAndExit(t *testing.T) {
 	}
 	if got := ErrorLine(output); got != "ERROR: unable to download: HTTP Error 403: Forbidden" {
 		t.Fatalf("ErrorLine wrong: %q", got)
+	}
+}
+
+// A stopped RunDownload must kill the whole process group (the shell AND its
+// sleeping child — yt-dlp similarly spawns ffmpeg) and return promptly. If
+// only the shell died, the child would hold the stdout pipe open for 30s and
+// this test would time out.
+func TestRunDownloadKillsProcessGroupOnStop(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "sleeper.sh")
+	body := "#!/bin/sh\necho started\nsleep 30\n"
+	if err := os.WriteFile(script, []byte(body), 0700); err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	started := make(chan struct{})
+	var once sync.Once
+	done := make(chan struct{})
+	var runErr error
+	go func() {
+		_, _, runErr = RunDownload(script, nil, dir, stop, func(string) {
+			once.Do(func() { close(started) })
+		})
+		close(done)
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("child never produced output")
+	}
+	close(stop)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunDownload did not return after stop — process group not killed")
+	}
+	if runErr == nil {
+		t.Fatal("expected non-nil error from killed process")
 	}
 }

@@ -1,0 +1,120 @@
+// Side panel: renders the queue from chrome.storage.session and sends
+// {cmd,id} commands to the service worker. No state of its own.
+
+import { STATUS, summarize } from "./queue.js";
+import { errorText } from "./errors.js";
+
+const list = document.getElementById("list");
+const summary = document.getElementById("summary");
+const logpath = document.getElementById("logpath");
+
+async function send(cmd, id) {
+  try {
+    const res = await chrome.runtime.sendMessage({ cmd, id });
+    if (res && res.ok === false) showCommandError(res.error);
+  } catch (e) {
+    showCommandError(e.message);
+  }
+}
+
+// A failed command leaves the summary line red until the next queue render.
+function showCommandError(detail) {
+  summary.textContent = "Command failed: " + (detail || "unknown error");
+  summary.classList.add("error");
+}
+
+document.getElementById("clear").addEventListener("click", () => send("clearFinished"));
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "session") return;
+  if (changes.queue) render(changes.queue.newValue || []);
+  if (changes.logPath) logpath.textContent = "Log: " + changes.logPath.newValue;
+});
+
+async function load() {
+  const { queue = [], logPath = "" } = await chrome.storage.session.get(["queue", "logPath"]);
+  render(queue);
+  if (logPath) logpath.textContent = "Log: " + logPath;
+}
+
+function render(queue) {
+  summary.classList.remove("error");
+  const s = summarize(queue);
+  const parts = [];
+  if (s.running) parts.push(s.running + " downloading");
+  if (s.queued) parts.push(s.queued + " queued");
+  if (s.paused) parts.push(s.paused + " paused");
+  summary.textContent = queue.length
+    ? parts.join(" · ") || "idle"
+    : "Queue is empty — click the toolbar button on a video page.";
+  list.replaceChildren(...queue.map(row));
+}
+
+function row(item) {
+  const li = document.createElement("li");
+  li.className = "item " + item.status;
+
+  const title = document.createElement("div");
+  title.className = "title";
+  title.textContent = item.title || hostOf(item.url);
+  title.title = item.url;
+  li.appendChild(title);
+
+  const status = document.createElement("div");
+  status.className = "status";
+  status.textContent = statusText(item);
+  li.appendChild(status);
+
+  if (item.status === STATUS.RUNNING) {
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    const fill = document.createElement("div");
+    fill.className = "fill";
+    fill.style.width = Math.max(0, Math.min(100, item.percent)) + "%";
+    bar.appendChild(fill);
+    li.appendChild(bar);
+  }
+
+  li.appendChild(controls(item));
+  return li;
+}
+
+function statusText(item) {
+  switch (item.status) {
+    case STATUS.QUEUED: return "Queued";
+    case STATUS.RUNNING: return Math.round(item.percent) + "%";
+    case STATUS.PAUSED: return "Paused — resumable";
+    case STATUS.DONE: return "Saved: " + (item.path || "");
+    case STATUS.CANCELED: return "Canceled";
+    case STATUS.ERROR: {
+      const e = item.error || {};
+      return errorText(e.code, e.detail, e.logPath);
+    }
+    default: return item.status;
+  }
+}
+
+function controls(item) {
+  const div = document.createElement("div");
+  div.className = "controls";
+  const btn = (label, cmd) => {
+    const b = document.createElement("button");
+    b.textContent = label;
+    b.addEventListener("click", () => send(cmd, item.id));
+    div.appendChild(b);
+  };
+  switch (item.status) {
+    case STATUS.RUNNING: btn("Pause", "pause"); btn("Cancel", "cancel"); break;
+    case STATUS.PAUSED: btn("Resume", "resume"); btn("Remove", "remove"); break;
+    case STATUS.ERROR: btn("Retry", "retry"); btn("Remove", "remove"); break;
+    case STATUS.QUEUED: btn("Remove", "remove"); break;
+    default: btn("Remove", "remove");
+  }
+  return div;
+}
+
+function hostOf(url) {
+  try { return new URL(url).hostname; } catch (e) { return url; }
+}
+
+load();
