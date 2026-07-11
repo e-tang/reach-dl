@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"io"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -78,8 +80,9 @@ func TestServeRejectsSecondRequestWhileBusy(t *testing.T) {
 	var sent []OutMsg
 	sentCh := make(chan OutMsg, 4)
 	served := make(chan struct{})
+	var calls atomic.Int32
 	go func() {
-		serve(pr, func(_ Request, _ <-chan struct{}) { <-release }, func(m OutMsg) { sentCh <- m })
+		serve(pr, func(_ Request, _ <-chan struct{}) { calls.Add(1); <-release }, func(m OutMsg) { sentCh <- m })
 		close(served)
 	}()
 	pw.Write(frame(t, `{"url":"https://v/1"}`))
@@ -99,5 +102,57 @@ func TestServeRejectsSecondRequestWhileBusy(t *testing.T) {
 	case <-served:
 	case <-time.After(2 * time.Second):
 		t.Fatal("serve did not return")
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("handle called %d times; the busy-rejected frame must not also be processed", got)
+	}
+}
+
+// A frame that arrives while a fast handler is still running must become the
+// next request (pending hand-off), not a busy rejection: handle finishes
+// within busyGrace, so the watcher's stopWatching case wins.
+func TestServeHandsPendingFrameToNextRequest(t *testing.T) {
+	pr, pw := io.Pipe()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var urls []string
+	var sent []OutMsg
+	served := make(chan struct{})
+	go func() {
+		serve(pr, func(req Request, _ <-chan struct{}) {
+			mu.Lock()
+			urls = append(urls, req.URL)
+			n := len(urls)
+			mu.Unlock()
+			if n == 1 {
+				close(entered)
+				<-release
+			}
+		}, func(m OutMsg) {
+			mu.Lock()
+			sent = append(sent, m)
+			mu.Unlock()
+		})
+		close(served)
+	}()
+	pw.Write(frame(t, `{"url":"https://v/1"}`))
+	<-entered
+	pw.Write(frame(t, `{"url":"https://v/2"}`)) // lands in the watcher mid-run
+	time.Sleep(5 * time.Millisecond)            // give the watcher time to receive it
+	close(release)                              // handle finishes well inside busyGrace
+	pw.Close()
+	select {
+	case <-served:
+	case <-time.After(2 * time.Second):
+		t.Fatal("serve did not return")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(urls) != 2 || urls[0] != "https://v/1" || urls[1] != "https://v/2" {
+		t.Fatalf("urls = %v; want both requests served in order", urls)
+	}
+	if len(sent) != 0 {
+		t.Fatalf("nothing should be sent, got %+v", sent)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"sync"
 	"syscall"
 )
 
@@ -21,11 +22,17 @@ func main() {
 	signal.Ignore(syscall.SIGPIPE)
 
 	in := bufio.NewReader(os.Stdin)
+	var sendMu sync.Mutex
 	send := func(m OutMsg) {
 		b, err := json.Marshal(m)
 		if err != nil {
 			return
 		}
+		// The watcher's busy rejection and the handler's progress sends run on
+		// different goroutines; WriteMessage does two Writes (length, payload),
+		// so interleaved calls would corrupt the frame stream.
+		sendMu.Lock()
+		defer sendMu.Unlock()
 		_ = WriteMessage(os.Stdout, b)
 	}
 	h := &Handler{
