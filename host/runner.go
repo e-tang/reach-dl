@@ -17,12 +17,17 @@ var mergeRe = regexp.MustCompile(`^\[Merger\] Merging formats into "(.+)"$`)
 // BuildArgs builds the yt-dlp argument list for a proxied, cookie-authenticated
 // download. --newline makes progress emit one line per update (parseable). A
 // non-empty userAgent is passed as --user-agent so cookies bound to the
-// browser's UA (e.g. Cloudflare cf_clearance) stay valid.
-func BuildArgs(port int, jar, url, userAgent string) []string {
+// browser's UA (e.g. Cloudflare cf_clearance) stay valid. cont adds
+// --continue to resume a .part file from a paused download (yt-dlp's default,
+// made explicit so user config can't override it).
+func BuildArgs(port int, jar, url, userAgent string, cont bool) []string {
 	args := []string{
 		"--proxy", fmt.Sprintf("http://127.0.0.1:%d", port),
 		"--cookies", jar,
 		"--newline",
+	}
+	if cont {
+		args = append(args, "--continue")
 	}
 	if userAgent != "" {
 		args = append(args, "--user-agent", userAgent)

@@ -34,6 +34,7 @@ type Request struct {
 	URL       string   `json:"url"`
 	Cookies   []Cookie `json:"cookies"`
 	UserAgent string   `json:"userAgent"`
+	Continue  bool     `json:"continue"` // resume a paused download's .part file
 }
 
 // OutMsg is a status message streamed back to the extension.

@@ -47,7 +47,7 @@ func (h *Handler) Handle(req Request) {
 		h.Send(OutMsg{Type: MsgError, Code: CodeInternal, Detail: err.Error()})
 		return
 	}
-	args := BuildArgs(port, jar, req.URL, req.UserAgent)
+	args := BuildArgs(port, jar, req.URL, req.UserAgent, req.Continue)
 	dest, output, err := h.RunDownload(ytdlp, args, h.DownloadsDir(), func(line string) {
 		if pct, ok := ParsePercent(line); ok {
 			h.Send(OutMsg{Type: MsgProgress, Percent: pct, Line: line})
