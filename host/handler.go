@@ -53,6 +53,13 @@ func (h *Handler) Handle(req Request, stop <-chan struct{}) {
 			h.Send(OutMsg{Type: MsgProgress, Percent: pct, Line: line})
 		}
 	})
+	select {
+	case <-stop:
+		// pause/cancel: the browser closed the port; nobody is listening.
+		h.logRun(req.URL, ytdlp, args, output+"\n[reach-dl] interrupted (pause/cancel)", err)
+		return
+	default:
+	}
 	h.logRun(req.URL, ytdlp, args, output, err)
 	if err != nil {
 		h.Send(OutMsg{Type: MsgError, Code: CodeDownloadFail,

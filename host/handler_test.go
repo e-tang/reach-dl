@@ -132,3 +132,23 @@ func TestHandleRemovesJarAfterDownload(t *testing.T) {
 		t.Fatalf("jar not removed, got %q", removed)
 	}
 }
+
+// A run interrupted by pause/cancel (stop closed) must be logged but send
+// nothing: the port is already closed, and an "error" would be wrong anyway.
+func TestHandleInterruptedRunLogsButSendsNothing(t *testing.T) {
+	h, sent := newFakeHandler()
+	logged := ""
+	h.Log = func(e string) { logged = e }
+	h.RunDownload = func(_ string, _ []string, _ string, _ <-chan struct{}, _ func(string)) (string, string, error) {
+		return "", "[download] 12.0% of 20MiB\n", errors.New("signal: interrupt")
+	}
+	stop := make(chan struct{})
+	close(stop)
+	h.Handle(Request{URL: "https://v/1"}, stop)
+	if len(*sent) != 0 {
+		t.Fatalf("expected no messages on interrupted run, got %+v", *sent)
+	}
+	if !strings.Contains(logged, "interrupted") {
+		t.Fatalf("log entry should mark the run interrupted: %q", logged)
+	}
+}
