@@ -1134,6 +1134,8 @@ async function boot() {
 boot();
 ```
 
+> **Amended during execution (final review):** the landed code always sends `continue: true` — see the spec's execution notes; `resume` remains the state-machine flag only. Fire-and-forget promise tails got `.catch(console.error)`, and resume/retry now guard the item's current status.
+
 - [ ] **Step 3: Verify syntax and existing tests**
 
 Run: `cd /data/tyolab/node/reach-dl/ext && node --check background.js && node --test`

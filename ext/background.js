@@ -108,7 +108,10 @@ async function pump() {
     url: item.url,
     cookies,
     userAgent: navigator.userAgent,
-    continue: !!item.resume,
+    // Always resume an existing .part (yt-dlp's default, but a user's
+    // --no-continue config would otherwise silently break the re-add-after-
+    // browser-restart resume story the README promises).
+    continue: true,
   });
 }
 
@@ -116,7 +119,7 @@ function onHostMessage(id, msg) {
   if (msg.type === "progress") {
     mutateQueue((q) => updateItem(q, id, {
       percent: Number.isFinite(msg.percent) ? msg.percent : 0,
-    }));
+    })).catch(console.error);
   } else if (msg.type === "done") {
     finish(id, { status: STATUS.DONE, percent: 100, path: msg.path || "" });
     notify("Saved to Downloads", msg.path || "");
@@ -125,7 +128,7 @@ function onHostMessage(id, msg) {
       status: STATUS.ERROR,
       error: { code: msg.code || "", detail: msg.detail || "", logPath: msg.logPath || "" },
     });
-    if (msg.logPath) chrome.storage.session.set({ logPath: msg.logPath });
+    if (msg.logPath) chrome.storage.session.set({ logPath: msg.logPath }).catch(console.error);
     notify("reach-dl", errorText(msg.code, msg.detail, msg.logPath));
   }
 }
@@ -137,7 +140,7 @@ function finish(id, patch) {
     active = null;
     if (a.port) { try { a.port.disconnect(); } catch (e) { /* already gone */ } }
   }
-  mutateQueue((q) => updateItem(q, id, patch)).then(pump);
+  mutateQueue((q) => updateItem(q, id, patch)).then(pump).catch(console.error);
 }
 
 // onHostDisconnect fires only when the HOST side goes away unexpectedly
@@ -154,7 +157,7 @@ function onHostDisconnect(id) {
   mutateQueue((q) => updateItem(q, id, {
     status: STATUS.ERROR,
     error: { code: "internal", detail, logPath: "" },
-  })).then(pump);
+  })).then(pump).catch(console.error);
 }
 
 // --- commands (from the panel, the toolbar, the context menu) -----------
@@ -208,8 +211,12 @@ async function handleCommand(msg) {
       return pauseOrCancel(msg.id, "cancel");
     case "resume":
     case "retry":
-      await mutateQueue((q) =>
-        updateItem(q, msg.id, { status: STATUS.QUEUED, resume: true, error: null }));
+      // Guard against a stale panel flipping a running/queued item.
+      await mutateQueue((q) => {
+        const it = q.find((x) => x.id === msg.id);
+        if (!it || (it.status !== STATUS.PAUSED && it.status !== STATUS.ERROR)) return null;
+        return updateItem(q, msg.id, { status: STATUS.QUEUED, resume: true, error: null });
+      });
       return pump();
     case "remove":
       return mutateQueue((q) => {
@@ -228,7 +235,7 @@ chrome.action.onClicked.addListener((tab) => {
   if (tab && tab.windowId !== undefined) {
     chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
   }
-  enqueue(tab && tab.url, tab && tab.title);
+  enqueue(tab && tab.url, tab && tab.title).catch(console.error);
 });
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -244,7 +251,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (tab && tab.windowId !== undefined) {
     chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
   }
-  enqueue(info.linkUrl || info.srcUrl || info.pageUrl, tab && tab.title);
+  enqueue(info.linkUrl || info.srcUrl || info.pageUrl, tab && tab.title).catch(console.error);
 });
 
 function notify(title, message) {

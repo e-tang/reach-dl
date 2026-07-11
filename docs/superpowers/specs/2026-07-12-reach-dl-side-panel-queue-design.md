@@ -143,3 +143,12 @@ On SW startup, reconcile: any item found `running` (SW died mid-download; the po
 | `host/*_test.go` | New tests per §9 |
 | `README.md` | Panel usage, pause/resume semantics, browser-close behavior |
 | `docs/STATE.md` | Update after merge |
+
+---
+
+## Execution notes (2026-07-12)
+
+- §5 badge: the transient ✓/✗ result flash was dropped during implementation — notifications already cover done/error, and the badge now goes running-% → queued-count → empty.
+- §6: the extension always sends `continue: true` (not only on resume) so a user's `--no-continue` yt-dlp config can't break the re-add-after-restart resume story.
+- §9 test command: use `cd ext && node --test` (current Node rejects `node --test ext/`).
+- `serve()`'s design deviates from the plan's original sketch — see the amendment note in the plan; its busy rejection uses code `internal`.

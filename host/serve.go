@@ -94,7 +94,7 @@ func serve(in io.Reader, handle func(Request, <-chan struct{}), send func(OutMsg
 						pending = &next
 						return
 					case <-time.After(busyGrace):
-						send(OutMsg{Type: MsgError, Code: CodeBadRequest,
+						send(OutMsg{Type: MsgError, Code: CodeInternal,
 							Detail: "busy: one download per connection"})
 					}
 				}

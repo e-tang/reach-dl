@@ -93,8 +93,8 @@ func TestServeRejectsSecondRequestWhileBusy(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("no busy rejection sent")
 	}
-	if sent[0].Code != CodeBadRequest {
-		t.Fatalf("want bad-request busy rejection, got %+v", sent[0])
+	if sent[0].Code != CodeInternal {
+		t.Fatalf("want internal busy rejection, got %+v", sent[0])
 	}
 	close(release)
 	pw.Close()
