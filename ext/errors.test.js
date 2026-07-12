@@ -25,3 +25,10 @@ test("download-failed without HTTP marker omits the -U hint", () => {
   const msg = errorText("download-failed", "ERROR: no video found", "");
   assert.doesNotMatch(msg, /yt-dlp -U/);
 });
+
+test("bad-dir shows the host detail and points at the Save-to field", () => {
+  const msg = errorText("bad-dir", 'Save-to setting: "/nope" does not exist', "");
+  assert.match(msg, /\/nope/);
+  assert.match(msg, /Download folder problem/);
+  assert.match(msg, /Save-to folder in the panel/);
+});

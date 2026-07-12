@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -41,8 +42,40 @@ func ConfigPath() string {
 	return filepath.Join(dir, "TYOReach", "config.json")
 }
 
-// DownloadsDir returns the user's Downloads directory.
-func DownloadsDir() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Downloads")
+// ResolveDownloadDir picks where downloads land: the request's dir (the
+// panel's Save-to setting) -> REACH_DL_DIR -> ~/Downloads. An invalid value
+// from either explicit source is an error, never a silent fallback — a typo
+// must not scatter files somewhere unexpected. The default is not validated
+// (matches previous behavior). Missing directories are never created.
+func ResolveDownloadDir(reqDir string, getenv func(string) string, home string) (string, error) {
+	dir, source := strings.TrimSpace(reqDir), "Save-to setting"
+	if dir == "" {
+		dir, source = strings.TrimSpace(getenv("REACH_DL_DIR")), "REACH_DL_DIR"
+	}
+	if dir == "" {
+		return filepath.Join(home, "Downloads"), nil
+	}
+	if dir == "~" || strings.HasPrefix(dir, "~/") {
+		dir = filepath.Join(home, strings.TrimPrefix(strings.TrimPrefix(dir, "~"), "/"))
+	}
+	if !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("%s: %q is not an absolute path (use /... or ~/...)", source, dir)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", fmt.Errorf("%s: %q does not exist", source, dir)
+		}
+		return "", fmt.Errorf("%s: %q is not accessible: %v", source, dir, err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("%s: %q is not a directory", source, dir)
+	}
+	probe, err := os.CreateTemp(dir, ".reach-dl-probe-*")
+	if err != nil {
+		return "", fmt.Errorf("%s: %q is not writable: %v", source, dir, err)
+	}
+	probe.Close()
+	_ = os.Remove(probe.Name())
+	return dir, nil
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -16,7 +17,7 @@ type Handler struct {
 	WriteJar       func(string, []Cookie) error
 	RemoveJar      func(string) error
 	RunDownload    func(ytdlp string, args []string, dir string, stop <-chan struct{}, onLine func(string)) (string, string, error)
-	DownloadsDir   func() string
+	ResolveDir     func(reqDir string) (string, error)
 	Log            func(entry string)
 	LogPath        func() string
 	Send           func(OutMsg)
@@ -37,6 +38,11 @@ func (h *Handler) Handle(req Request, stop <-chan struct{}) {
 		h.Send(OutMsg{Type: MsgError, Code: CodeYtDlpMissing})
 		return
 	}
+	dir, err := h.ResolveDir(req.Dir)
+	if err != nil {
+		h.Send(OutMsg{Type: MsgError, Code: CodeBadDir, Detail: err.Error()})
+		return
+	}
 	jar, err := h.TempJar()
 	if err != nil {
 		h.Send(OutMsg{Type: MsgError, Code: CodeInternal, Detail: err.Error()})
@@ -48,7 +54,7 @@ func (h *Handler) Handle(req Request, stop <-chan struct{}) {
 		return
 	}
 	args := BuildArgs(port, jar, req.URL, req.UserAgent, req.Continue)
-	dest, output, err := h.RunDownload(ytdlp, args, h.DownloadsDir(), stop, func(line string) {
+	dest, output, err := h.RunDownload(ytdlp, args, dir, stop, func(line string) {
 		select {
 		case <-stop:
 			return // port closed; a write would only be dropped (or SIGPIPE us)
@@ -70,6 +76,9 @@ func (h *Handler) Handle(req Request, stop <-chan struct{}) {
 		h.Send(OutMsg{Type: MsgError, Code: CodeDownloadFail,
 			Detail: ErrorLine(output), LogPath: h.LogPath()})
 		return
+	}
+	if dest != "" && !filepath.IsAbs(dest) {
+		dest = filepath.Join(dir, dest)
 	}
 	h.Send(OutMsg{Type: MsgDone, Path: dest})
 }
