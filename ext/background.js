@@ -89,6 +89,14 @@ async function pump() {
     return fail("Couldn't read cookies: " + e.message);
   }
 
+  let downloadDir = "";
+  try {
+    ({ downloadDir = "" } = await chrome.storage.local.get("downloadDir"));
+  } catch (e) {
+    return fail("Couldn't read settings: " + e.message);
+  }
+  const dir = (downloadDir || "").trim();
+
   // The user may have paused/canceled during the cookie read; the claim is
   // gone then, and starting the host would orphan the download.
   if (!active || active.id !== item.id) return;
@@ -112,6 +120,7 @@ async function pump() {
     // --no-continue config would otherwise silently break the re-add-after-
     // browser-restart resume story the README promises).
     continue: true,
+    ...(dir ? { dir } : {}),
   });
 }
 
