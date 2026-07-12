@@ -48,13 +48,16 @@ func main() {
 			f.Close()
 			return name, nil
 		},
-		WriteJar:     WriteJar,
-		RemoveJar:    os.Remove,
-		RunDownload:  RunDownload,
-		DownloadsDir: DownloadsDir,
-		Log:          func(entry string) { AppendLog(LogPath(), entry) },
-		LogPath:      LogPath,
-		Send:         send,
+		WriteJar:    WriteJar,
+		RemoveJar:   os.Remove,
+		RunDownload: RunDownload,
+		ResolveDir: func(reqDir string) (string, error) {
+			home, _ := os.UserHomeDir()
+			return ResolveDownloadDir(reqDir, os.Getenv, home)
+		},
+		Log:     func(entry string) { AppendLog(LogPath(), entry) },
+		LogPath: LogPath,
+		Send:    send,
 	}
 	serve(in, h.Handle, send)
 }

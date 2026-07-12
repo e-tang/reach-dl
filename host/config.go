@@ -42,12 +42,6 @@ func ConfigPath() string {
 	return filepath.Join(dir, "TYOReach", "config.json")
 }
 
-// DownloadsDir returns the user's Downloads directory.
-func DownloadsDir() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Downloads")
-}
-
 // ResolveDownloadDir picks where downloads land: the request's dir (the
 // panel's Save-to setting) -> REACH_DL_DIR -> ~/Downloads. An invalid value
 // from either explicit source is an error, never a silent fallback — a typo

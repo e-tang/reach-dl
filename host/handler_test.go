@@ -22,10 +22,10 @@ func newFakeHandler() (*Handler, *[]OutMsg) {
 		RunDownload: func(_ string, _ []string, _ string, _ <-chan struct{}, _ func(string)) (string, string, error) {
 			return "/home/u/Downloads/v.mp4", "[download] 100%\n", nil
 		},
-		DownloadsDir: func() string { return "/home/u/Downloads" },
-		Log:          func(string) {},
-		LogPath:      func() string { return "/tmp/reach-dl.log" },
-		Send:         func(m OutMsg) { sent = append(sent, m) },
+		ResolveDir: func(string) (string, error) { return "/home/u/Downloads", nil },
+		Log:        func(string) {},
+		LogPath:    func() string { return "/tmp/reach-dl.log" },
+		Send:       func(m OutMsg) { sent = append(sent, m) },
 	}
 	return h, &sent
 }
@@ -151,5 +151,55 @@ func TestHandleInterruptedRunLogsButSendsNothing(t *testing.T) {
 	}
 	if !strings.Contains(logged, "interrupted") {
 		t.Fatalf("log entry should mark the run interrupted: %q", logged)
+	}
+}
+
+func TestHandleBadDirEmitsBadDirAndSkipsDownload(t *testing.T) {
+	h, sent := newFakeHandler()
+	h.ResolveDir = func(string) (string, error) { return "", errStub }
+	ran := false
+	h.RunDownload = func(_ string, _ []string, _ string, _ <-chan struct{}, _ func(string)) (string, string, error) {
+		ran = true
+		return "", "", nil
+	}
+	h.Handle(Request{URL: "https://v/1", Dir: "/nope"}, nil)
+	if (*sent)[0].Code != CodeBadDir {
+		t.Fatalf("want bad-dir, got %+v", *sent)
+	}
+	if ran {
+		t.Fatal("download must not run when the destination is invalid")
+	}
+}
+
+func TestHandleResolvedDirReachesRunDownload(t *testing.T) {
+	h, _ := newFakeHandler()
+	gotReq, gotDir := "", ""
+	h.ResolveDir = func(reqDir string) (string, error) { gotReq = reqDir; return "/mnt/vids", nil }
+	h.RunDownload = func(_ string, _ []string, dir string, _ <-chan struct{}, _ func(string)) (string, string, error) {
+		gotDir = dir
+		return "/mnt/vids/v.mp4", "", nil
+	}
+	h.Handle(Request{URL: "https://v/1", Dir: "~/vids"}, nil)
+	if gotReq != "~/vids" || gotDir != "/mnt/vids" {
+		t.Fatalf("ResolveDir got %q, RunDownload got %q", gotReq, gotDir)
+	}
+}
+
+func TestHandleDoneJoinsRelativeDest(t *testing.T) {
+	h, sent := newFakeHandler()
+	h.RunDownload = func(_ string, _ []string, _ string, _ <-chan struct{}, _ func(string)) (string, string, error) {
+		return "Title.mp4", "[download] 100%\n", nil
+	}
+	h.Handle(Request{URL: "https://v/1"}, nil)
+	if got := lastMsg(*sent).Path; got != "/home/u/Downloads/Title.mp4" {
+		t.Fatalf("done path = %q; want joined absolute path", got)
+	}
+}
+
+func TestHandleDoneKeepsAbsoluteDest(t *testing.T) {
+	h, sent := newFakeHandler()
+	h.Handle(Request{URL: "https://v/1"}, nil)
+	if got := lastMsg(*sent).Path; got != "/home/u/Downloads/v.mp4" {
+		t.Fatalf("done path = %q; absolute dest must pass through", got)
 	}
 }

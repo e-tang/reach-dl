@@ -14,6 +14,7 @@ const (
 	CodeYtDlpMissing = "yt-dlp-missing"
 	CodeDownloadFail = "download-failed"
 	CodeInternal     = "internal"
+	CodeBadDir       = "bad-dir"
 )
 
 // Cookie is the subset of a chrome.cookies.Cookie the extension sends us.
@@ -35,6 +36,7 @@ type Request struct {
 	Cookies   []Cookie `json:"cookies"`
 	UserAgent string   `json:"userAgent"`
 	Continue  bool     `json:"continue"` // resume a paused download's .part file
+	Dir       string   `json:"dir"`      // download destination; empty -> host-side resolution
 }
 
 // OutMsg is a status message streamed back to the extension.
