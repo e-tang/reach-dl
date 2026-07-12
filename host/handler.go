@@ -28,10 +28,13 @@ func (h *Handler) Handle(req Request, stop <-chan struct{}) {
 		h.Send(OutMsg{Type: MsgError, Code: CodeBadRequest, Detail: "no url"})
 		return
 	}
-	port := h.ResolvePort()
-	if !h.ProxyListening(port) {
-		h.Send(OutMsg{Type: MsgError, Code: CodeReachOff, Detail: portMsg(port)})
-		return
+	port := 0
+	if !req.Direct {
+		port = h.ResolvePort()
+		if !h.ProxyListening(port) {
+			h.Send(OutMsg{Type: MsgError, Code: CodeReachOff, Detail: portMsg(port)})
+			return
+		}
 	}
 	ytdlp, err := h.LookYtDlp()
 	if err != nil {
@@ -53,7 +56,8 @@ func (h *Handler) Handle(req Request, stop <-chan struct{}) {
 		h.Send(OutMsg{Type: MsgError, Code: CodeInternal, Detail: err.Error()})
 		return
 	}
-	args := BuildArgs(port, jar, req.URL, req.UserAgent, req.Continue)
+	args := BuildArgs(RunSpec{Port: port, Direct: req.Direct, Jar: jar,
+		URL: req.URL, UserAgent: req.UserAgent, Continue: req.Continue})
 	dest, output, err := h.RunDownload(ytdlp, args, dir, stop, func(line string) {
 		select {
 		case <-stop:

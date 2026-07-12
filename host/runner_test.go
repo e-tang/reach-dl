@@ -11,7 +11,7 @@ import (
 )
 
 func TestBuildArgsNoUserAgent(t *testing.T) {
-	got := BuildArgs(8082, "/tmp/j.txt", "https://v/watch?v=1", "", false)
+	got := BuildArgs(RunSpec{Port: 8082, Jar: "/tmp/j.txt", URL: "https://v/watch?v=1"})
 	want := []string{
 		"--proxy", "http://127.0.0.1:8082",
 		"--cookies", "/tmp/j.txt",
@@ -24,7 +24,7 @@ func TestBuildArgsNoUserAgent(t *testing.T) {
 }
 
 func TestBuildArgsWithUserAgent(t *testing.T) {
-	got := BuildArgs(8082, "/tmp/j.txt", "https://v/1", "Mozilla/5.0 (X11)", false)
+	got := BuildArgs(RunSpec{Port: 8082, Jar: "/tmp/j.txt", URL: "https://v/1", UserAgent: "Mozilla/5.0 (X11)"})
 	want := []string{
 		"--proxy", "http://127.0.0.1:8082",
 		"--cookies", "/tmp/j.txt",
@@ -38,12 +38,39 @@ func TestBuildArgsWithUserAgent(t *testing.T) {
 }
 
 func TestBuildArgsWithContinue(t *testing.T) {
-	got := BuildArgs(8082, "/tmp/j.txt", "https://v/1", "", true)
+	got := BuildArgs(RunSpec{Port: 8082, Jar: "/tmp/j.txt", URL: "https://v/1", Continue: true})
 	want := []string{
 		"--proxy", "http://127.0.0.1:8082",
 		"--cookies", "/tmp/j.txt",
 		"--newline",
 		"--continue",
+		"https://v/1",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+}
+
+func TestBuildArgsDirectOmitsProxy(t *testing.T) {
+	got := BuildArgs(RunSpec{Direct: true, Jar: "/tmp/j.txt", URL: "https://v/1"})
+	want := []string{
+		"--cookies", "/tmp/j.txt",
+		"--newline",
+		"https://v/1",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+}
+
+func TestBuildArgsDirectWithEverything(t *testing.T) {
+	got := BuildArgs(RunSpec{Direct: true, Jar: "/tmp/j.txt", URL: "https://v/1",
+		UserAgent: "UA", Continue: true})
+	want := []string{
+		"--cookies", "/tmp/j.txt",
+		"--newline",
+		"--continue",
+		"--user-agent", "UA",
 		"https://v/1",
 	}
 	if !reflect.DeepEqual(got, want) {

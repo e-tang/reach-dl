@@ -203,3 +203,27 @@ func TestHandleDoneKeepsAbsoluteDest(t *testing.T) {
 		t.Fatalf("done path = %q; absolute dest must pass through", got)
 	}
 }
+
+func TestHandleDirectSkipsProxyAndOmitsProxyFlag(t *testing.T) {
+	h, sent := newFakeHandler()
+	resolved, checked := false, false
+	h.ResolvePort = func() int { resolved = true; return 8082 }
+	h.ProxyListening = func(int) bool { checked = true; return false } // would fail the run if consulted
+	var gotArgs []string
+	h.RunDownload = func(_ string, args []string, _ string, _ <-chan struct{}, _ func(string)) (string, string, error) {
+		gotArgs = args
+		return "/home/u/Downloads/v.mp4", "", nil
+	}
+	h.Handle(Request{URL: "https://v/1", Direct: true}, nil)
+	if resolved || checked {
+		t.Fatalf("direct mode must not consult the proxy (resolved=%v checked=%v)", resolved, checked)
+	}
+	for _, a := range gotArgs {
+		if a == "--proxy" {
+			t.Fatalf("direct args contain --proxy: %v", gotArgs)
+		}
+	}
+	if lastMsg(*sent).Type != MsgDone {
+		t.Fatalf("want done, got %+v", *sent)
+	}
+}

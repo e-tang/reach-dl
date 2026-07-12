@@ -8,6 +8,7 @@ const list = document.getElementById("list");
 const summary = document.getElementById("summary");
 const logpath = document.getElementById("logpath");
 const dirInput = document.getElementById("dir");
+const reachInput = document.getElementById("reach");
 
 async function send(cmd, id) {
   try {
@@ -38,6 +39,11 @@ dirInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter") dirInput.blur();
 });
 
+reachInput.addEventListener("change", () => {
+  chrome.storage.local.set({ useReach: reachInput.checked })
+    .catch((e) => showCommandError(e.message));
+});
+
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "session") return;
   if (changes.queue) render(changes.queue.newValue || []);
@@ -48,8 +54,10 @@ async function load() {
   const { queue = [], logPath = "" } = await chrome.storage.session.get(["queue", "logPath"]);
   render(queue);
   if (logPath) logpath.textContent = "Log: " + logPath;
-  const { downloadDir = "" } = await chrome.storage.local.get("downloadDir");
+  const { downloadDir = "", useReach = true } =
+    await chrome.storage.local.get(["downloadDir", "useReach"]);
   dirInput.value = downloadDir;
+  reachInput.checked = useReach !== false;
 }
 
 function render(queue) {

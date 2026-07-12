@@ -90,8 +90,10 @@ async function pump() {
   }
 
   let downloadDir = "";
+  let useReach = true; // absent = true: existing users stay proxied
   try {
-    ({ downloadDir = "" } = await chrome.storage.local.get("downloadDir"));
+    ({ downloadDir = "", useReach = true } =
+      await chrome.storage.local.get(["downloadDir", "useReach"]));
   } catch (e) {
     return fail("Couldn't read settings: " + e.message);
   }
@@ -121,6 +123,7 @@ async function pump() {
     // browser-restart resume story the README promises).
     continue: true,
     ...(dir ? { dir } : {}),
+    ...(useReach === false ? { direct: true } : {}),
   });
 }
 
