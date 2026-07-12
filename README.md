@@ -103,11 +103,13 @@ done/error/canceled rows; the footer also shows the run-log path.
   browser/native host's environment, not just your terminal), then to
   `~/Downloads`. An invalid folder (missing, not a directory, not writable)
   fails the download loudly with a "Download folder problem" row naming
-  what's wrong, rather than silently saving somewhere else.
+  what's wrong, rather than silently saving somewhere else. Changing the
+  folder between pausing and resuming starts the download over in the new
+  folder (the old `.part` stays where it was).
 
 - **Pause** disconnects the download; the host stops `yt-dlp` but leaves the
-  partial `.part` file in `~/Downloads`. **Resume** picks that `.part` file up
-  where it left off (`yt-dlp --continue`).
+  partial `.part` file in the download folder. **Resume** picks that `.part`
+  file up where it left off (`yt-dlp --continue`).
 - **Cancel** also keeps the `.part` file — reach-dl never deletes files on
   disk, so a canceled (or paused) download is always resumable by re-adding
   the same URL.
@@ -133,8 +135,8 @@ done/error/canceled rows; the footer also shows the run-log path.
   the browser. If the service worker restarts mid-download (Chrome can do this
   during a long idle/silent phase), the panel may briefly show that item as
   "Paused — resumable" even though the file already finished or is still being
-  written by the helper; reopening the panel or re-checking `~/Downloads`
-  clears it up.
+  written by the helper; reopening the panel or re-checking the download
+  folder clears it up.
 - **Data quota.** Downloads through Reach count against your plan and videos are
   big — only proxy the ones that are actually geo-blocked.
 - **"yt-dlp isn't installed"** on a queue row (or in a notification) means step 1 above is missing.

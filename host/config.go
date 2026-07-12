@@ -73,7 +73,7 @@ func ResolveDownloadDir(reqDir string, getenv func(string) string, home string) 
 	}
 	probe, err := os.CreateTemp(dir, ".reach-dl-probe-*")
 	if err != nil {
-		return "", fmt.Errorf("%s: %q is not writable", source, dir)
+		return "", fmt.Errorf("%s: %q is not writable: %v", source, dir, err)
 	}
 	probe.Close()
 	_ = os.Remove(probe.Name())

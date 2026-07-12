@@ -131,7 +131,7 @@ function onHostMessage(id, msg) {
     })).catch(console.error);
   } else if (msg.type === "done") {
     finish(id, { status: STATUS.DONE, percent: 100, path: msg.path || "" });
-    notify("Saved to Downloads", msg.path || "");
+    notify("Saved", msg.path || "");
   } else if (msg.type === "error") {
     finish(id, {
       status: STATUS.ERROR,

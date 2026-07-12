@@ -46,10 +46,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
 async function load() {
   const { queue = [], logPath = "" } = await chrome.storage.session.get(["queue", "logPath"]);
-  const { downloadDir = "" } = await chrome.storage.local.get("downloadDir");
   render(queue);
-  dirInput.value = downloadDir;
   if (logPath) logpath.textContent = "Log: " + logPath;
+  const { downloadDir = "" } = await chrome.storage.local.get("downloadDir");
+  dirInput.value = downloadDir;
 }
 
 function render(queue) {
@@ -132,4 +132,4 @@ function hostOf(url) {
   try { return new URL(url).hostname; } catch (e) { return url; }
 }
 
-load();
+load().catch(console.error);
