@@ -1,1 +1,6 @@
-{ "name": "reach-dl-ext", "private": true, "type": "module" }
+{
+  "name": "reach-dl-ext",
+  "private": true,
+  "type": "module",
+  "version": "0.3.0"
+}

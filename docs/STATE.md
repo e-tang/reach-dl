@@ -3,7 +3,7 @@
 **Last updated:** 2026-07-12
 **Repo:** `github.com/e-tang/reach-dl` (public, personal/community — deliberately *not* under the TYO Reach brand)
 **Local checkout:** `/data/tyolab/node/reach-dl`, branch `main` (feature work happens on `feat/*` branches, merged locally with `--no-ff`)
-**Push state:** the **one-click downloader** is pushed (`origin/main` @ `306faa5`). The **error-visibility pass** and the **side panel + queue + pause/resume pass** are merged to local `main` but not yet pushed. The **configurable download destination pass** is complete on `feat/download-dir` and about to be merged to local `main` — not yet pushed either. Push with `git push origin main` when ready — it publishes publicly.
+**Push state:** everything through the **configurable download destination pass** (ext v0.3.0) is merged to `main` and **pushed to `origin/main`**. Remember: pushing publishes publicly.
 
 This document is the single-page orientation for anyone (human or agent) resuming work. Authoritative design/plan docs are under `docs/superpowers/` (linked below).
 

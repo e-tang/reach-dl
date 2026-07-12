@@ -1,12 +1,31 @@
 {
   "manifest_version": 3,
   "name": "reach-dl",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Save the video you're watching — locally, through your TYO Reach proxy, with your own login.",
-  "permissions": ["cookies", "nativeMessaging", "notifications", "storage", "sidePanel", "contextMenus"],
-  "host_permissions": ["<all_urls>"],
-  "background": { "service_worker": "background.js", "type": "module" },
-  "action": { "default_title": "Save this video with reach-dl" },
-  "side_panel": { "default_path": "panel.html" },
-  "icons": { "48": "icons/icon48.png", "128": "icons/icon128.png" }
+  "permissions": [
+    "cookies",
+    "nativeMessaging",
+    "notifications",
+    "storage",
+    "sidePanel",
+    "contextMenus"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Save this video with reach-dl"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "icons": {
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
 }
