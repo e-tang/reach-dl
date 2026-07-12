@@ -76,7 +76,10 @@ Three components — the service worker owns the queue, the panel is a pure view
 | `host/*_test.go` | 45 unit tests (framing, config, cookies, proxy, runner incl. a real-subprocess kill test, handler with fakes incl. the interrupted-run path, `serve()` incl. EOF-mid-run and busy-rejection, logging) — `go test -race`. |
 | `install/install-host.sh` | `install-host.sh <EXTENSION_ID>` — builds host → `~/.local/bin/reach-dl-host`, writes native-messaging manifests. |
 | `reach-dl` | Pre-existing bash CLI wrapper (`yt-dlp` through the Reach proxy). The Go host mirrors its port-resolution logic. |
-| `README.md` | User-facing install/usage + troubleshooting. |
+| `version.json` | Source of truth for the extension version (`{"ext": {version, builttime}}`) — house versioning convention; never edit versions by hand. |
+| `update-version.sh` | `./update-version.sh {major\|minor\|patch}` — bumps `version.json` and syncs `ext/manifest.json` + `ext/package.json`. |
+| `build.sh` | Packages `dist/reach-dl-ext-<version>.zip` (runtime files only; refuses on version.json↔manifest drift). `dist/` is gitignored. |
+| `README.md` | User-facing install/usage + troubleshooting + release flow. |
 
 ## 4. Wire contract (extension ↔ host)
 

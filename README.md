@@ -134,6 +134,20 @@ done/error/canceled rows; the footer also shows the run-log path.
   sites the extension sends your browser's User-Agent alongside your cookies, so
   `cf_clearance` stays valid automatically.
 
+## Releasing (maintainers)
+
+`version.json` at the repo root is the single source of truth for the
+extension version; `ext/manifest.json` is kept in sync by the bump script —
+never edit the version by hand.
+
+```sh
+./update-version.sh patch   # or minor / major — updates version.json + ext/manifest.json
+./build.sh                  # packages dist/reach-dl-ext-<version>.zip (tests excluded)
+```
+
+Bumping is always a separate, deliberate step — `build.sh` refuses to package
+if `version.json` and the manifest disagree.
+
 ## License
 
 [MIT](LICENSE) © Eric Tang ([@e-tang](https://github.com/e-tang)).
