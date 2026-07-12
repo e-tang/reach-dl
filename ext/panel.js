@@ -7,6 +7,7 @@ import { errorText } from "./errors.js";
 const list = document.getElementById("list");
 const summary = document.getElementById("summary");
 const logpath = document.getElementById("logpath");
+const dirInput = document.getElementById("dir");
 
 async function send(cmd, id) {
   try {
@@ -25,6 +26,18 @@ function showCommandError(detail) {
 
 document.getElementById("clear").addEventListener("click", () => send("clearFinished"));
 
+// Save on change (fires on blur after an edit); Enter commits via blur. The
+// host validates per download — an invalid folder shows as a bad-dir row.
+dirInput.addEventListener("change", () => {
+  const value = dirInput.value.trim();
+  dirInput.value = value;
+  chrome.storage.local.set({ downloadDir: value })
+    .catch((e) => showCommandError(e.message));
+});
+dirInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") dirInput.blur();
+});
+
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "session") return;
   if (changes.queue) render(changes.queue.newValue || []);
@@ -33,7 +46,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
 async function load() {
   const { queue = [], logPath = "" } = await chrome.storage.session.get(["queue", "logPath"]);
+  const { downloadDir = "" } = await chrome.storage.local.get("downloadDir");
   render(queue);
+  dirInput.value = downloadDir;
   if (logPath) logpath.textContent = "Log: " + logPath;
 }
 

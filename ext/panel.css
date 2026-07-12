@@ -35,3 +35,11 @@ h1 { font-size: 14px; }
 .controls button:hover, footer button:hover { background: #eee; }
 footer { padding: 8px 12px; border-top: 1px solid #ddd; }
 #logpath { color: #888; margin-top: 6px; user-select: all; word-break: break-all; }
+#saveto { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; color: #555; }
+#saveto input {
+  flex: 1;
+  font: inherit;
+  padding: 3px 6px;
+  border: 1px solid #bbb;
+  border-radius: 4px;
+}
