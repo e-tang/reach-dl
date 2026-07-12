@@ -3,7 +3,7 @@
 **Last updated:** 2026-07-12
 **Repo:** `github.com/e-tang/reach-dl` (public, personal/community — deliberately *not* under the TYO Reach brand)
 **Local checkout:** `/data/tyolab/node/reach-dl`, branch `main` (feature work happens on `feat/*` branches, merged locally with `--no-ff`)
-**Push state:** the **one-click downloader** is pushed (`origin/main` @ `306faa5`). The **error-visibility pass** is merged to local `main` but not yet pushed. The **side panel + queue + pause/resume pass** is complete on `feat/side-panel-queue` and about to be merged to local `main` — not yet pushed either. Push with `git push origin main` when ready — it publishes publicly.
+**Push state:** the **one-click downloader** is pushed (`origin/main` @ `306faa5`). The **error-visibility pass** and the **side panel + queue + pause/resume pass** are merged to local `main` but not yet pushed. The **configurable download destination pass** is complete on `feat/download-dir` and about to be merged to local `main` — not yet pushed either. Push with `git push origin main` when ready — it publishes publicly.
 
 This document is the single-page orientation for anyone (human or agent) resuming work. Authoritative design/plan docs are under `docs/superpowers/` (linked below).
 
@@ -56,24 +56,24 @@ Three components — the service worker owns the queue, the panel is a pure view
 | Path | Responsibility |
 | --- | --- |
 | `ext/manifest.json` | MV3 manifest, v0.2.0. Permissions `cookies`, `nativeMessaging`, `notifications`, `storage`, `sidePanel`, `contextMenus`; `host_permissions: ["<all_urls>"]`; `background.service_worker` is now a module; `side_panel.default_path = panel.html`. |
-| `ext/background.js` | Service worker: owns the queue in `chrome.storage.session`; sequential worker (dispatch/pause/cancel/resume); reads cookies fresh per dispatch; one `connectNative` per download attempt; context-menu + toolbar entry points; badge; notifications; reconciles stale `running` items on boot. |
+| `ext/background.js` | Service worker: owns the queue in `chrome.storage.session`; sequential worker (dispatch/pause/cancel/resume); reads cookies fresh per dispatch; one `connectNative` per download attempt, sending the Save-to folder as an optional `dir` field (read from `chrome.storage.local`, key `downloadDir`); context-menu + toolbar entry points; badge; notifications; reconciles stale `running` items on boot. |
 | `ext/queue.js` | New — pure queue state machine (no `chrome.*` calls): `makeItem`, `nextRunnable`, `updateItem`, `removeItem`, `clearFinished`, `reconcile`, `summarize`, `badgeFor`. Shared by the service worker and `node --test`. |
 | `ext/errors.js` | New — `errorText(code, detail, logPath)`, extracted so the service worker (notifications) and the panel (error rows) render identical messages; mirrors `host/types.go` error codes. |
-| `ext/panel.html` / `ext/panel.css` / `ext/panel.js` | New — the side panel: renders the queue from `chrome.storage.session` via `onChanged`, sends `{cmd,id}` runtime messages for pause/resume/cancel/retry/remove/clearFinished. No state of its own. |
+| `ext/panel.html` / `ext/panel.css` / `ext/panel.js` | The side panel: renders the queue from `chrome.storage.session` via `onChanged`, sends `{cmd,id}` runtime messages for pause/resume/cancel/retry/remove/clearFinished. Footer also has a **Save-to** text field (`#dir`), persisted to `chrome.storage.local` (`downloadDir`) on Enter/blur; empty = default `~/Downloads`. Otherwise no state of its own. |
 | `ext/package.json` | New — `{"type":"module"}` so `node --test` treats `ext/*.js` as ES modules; ignored by Chrome. |
-| `ext/queue.test.js` / `ext/errors.test.js` | New — `node --test` unit tests for `queue.js` and `errors.js` (14 tests total). |
+| `ext/queue.test.js` / `ext/errors.test.js` | `node --test` unit tests for `queue.js` and `errors.js` (15 tests total). |
 | `ext/icons/` | Toolbar icons (48/128 PNG). |
 | `host/main.go` | Wires real dependencies into `Handler`; hands the stdin reader to `serve()`; ignores SIGPIPE. |
 | `host/serve.go` | New — the native-messaging serve loop: reads one framed request, runs `Handle` synchronously while a watcher goroutine reads ahead for EOF (closes the request's stop channel, kills the download) or a next frame (rejected as "busy" via a short grace window if it arrives mid-run — the real extension never does this). |
 | `host/handler.go` | Orchestrates one request (injectable deps for testing) with a `stop <-chan struct{}`; logs every run; a run interrupted by pause/cancel is logged ("interrupted (pause/cancel)") and sends nothing (port already closed); gates progress sends once `stop` fires to avoid a SIGPIPE race. |
 | `host/types.go` | Wire types: `Request{url,cookies,userAgent,continue}`, `OutMsg{type,percent,line,path,code,detail,logPath}`, `Cookie`, and the `Msg*`/`Code*` constants (single-sourced wire strings). |
 | `host/nativemsg.go` | 4-byte little-endian length-prefixed framing (read/write). |
-| `host/config.go` | Proxy-port resolution + TYOReach config path + `~/Downloads`. |
+| `host/config.go` | `ResolvePort` (proxy-port resolution + TYOReach config path) and `ResolveDownloadDir` — request `dir` (panel's Save-to setting) → `REACH_DL_DIR` env var → `~/Downloads`; validates the resolved path (absolute, exists, is a directory, writable-probed) and returns a loud error naming the source/path/problem rather than falling back silently. Folders are never created. (Old bare `DownloadsDir` helper removed.) |
 | `host/cookies.go` | Chrome cookie → Netscape `cookies.txt` jar (0600). |
 | `host/proxy.go` | "Is the Reach proxy listening?" TCP check. |
 | `host/runner.go` | `BuildArgs` (incl. `--continue`, `--user-agent`); `RunDownload` is cancelable — starts the child with `Setpgid: true` and, on `stop`, SIGINTs the process group (keeps the `.part`), SIGKILL after a 3s grace; `ParsePercent`, `ErrorLine`. |
 | `host/logging.go` | `LogPath()` (OS-specific) + best-effort size-capped `AppendLog()`. |
-| `host/*_test.go` | 45 unit tests (framing, config, cookies, proxy, runner incl. a real-subprocess kill test, handler with fakes incl. the interrupted-run path, `serve()` incl. EOF-mid-run and busy-rejection, logging) — `go test -race`. |
+| `host/*_test.go` | 59 unit tests (framing, config incl. `ResolveDownloadDir` precedence/validation, cookies, proxy, runner incl. a real-subprocess kill test, handler with fakes incl. the interrupted-run and bad-dir paths, `serve()` incl. EOF-mid-run and busy-rejection, logging) — `go test -race`. |
 | `install/install-host.sh` | `install-host.sh <EXTENSION_ID>` — builds host → `~/.local/bin/reach-dl-host`, writes native-messaging manifests. |
 | `reach-dl` | Pre-existing bash CLI wrapper (`yt-dlp` through the Reach proxy). The Go host mirrors its port-resolution logic. |
 | `version.json` | Source of truth for the extension version (`{"ext": {version, builttime}}`) — house versioning convention; never edit versions by hand. |
@@ -90,9 +90,10 @@ Native messaging: **4-byte little-endian length prefix + UTF-8 JSON**, both dire
 { "url": "https://…",
   "cookies": [ { "domain","name","value","path","secure","hostOnly","httpOnly","expirationDate","session" } ],
   "userAgent": "Mozilla/5.0 …",
-  "continue": true }
+  "continue": true,
+  "dir": "~/Videos" }
 ```
-`userAgent` is optional; absent → host omits `--user-agent` (unchanged behavior). `continue` is new, optional, and additive: absent/false → unchanged behavior; `true` → the host appends `--continue` so yt-dlp resumes the `.part` file left by a paused/canceled/interrupted run. Sent by the extension only when resuming an item (`resume:true` in the queue).
+`userAgent` is optional; absent → host omits `--user-agent` (unchanged behavior). `continue` is optional and additive: absent/false → unchanged behavior; `true` → the host appends `--continue` so yt-dlp resumes the `.part` file left by a paused/canceled/interrupted run. Sent by the extension only when resuming an item (`resume:true` in the queue). `dir` is optional — the panel's Save-to setting; empty/absent → the host falls back to `REACH_DL_DIR` → `~/Downloads`; an invalid value from either explicit source fails the request with `bad-dir` (never falls back silently).
 
 **Connection lifecycle:** one request per connection. Disconnecting the port (extension-initiated, for pause/cancel, or the browser closing) is observed by the host's `serve()` loop as stdin EOF; EOF while a request is running kills the `yt-dlp` process group (SIGINT, then SIGKILL after a 3s grace) and the host exits — nothing is sent back, since nobody is listening. `serve()` still supports multiple sequential requests on one connection (kept for compatibility/tests), but the real extension only ever sends one.
 
@@ -102,7 +103,7 @@ Native messaging: **4-byte little-endian length prefix + UTF-8 JSON**, both dire
 { "type": "done", "path": "/home/u/Downloads/Title.mp4" }
 { "type": "error", "code": "download-failed", "detail": "ERROR: … 403 Forbidden", "logPath": "~/.local/share/reach-dl/reach-dl.log" }
 ```
-Error `code` ∈ `reach-off | yt-dlp-missing | bad-request | download-failed | internal`. Framing and message types are otherwise unchanged from the one-click-downloader pass.
+Error `code` ∈ `reach-off | yt-dlp-missing | bad-request | download-failed | internal | bad-dir`. Framing and message types are otherwise unchanged from the one-click-downloader pass.
 
 ## 5. Build / install / test
 
@@ -111,7 +112,7 @@ Error `code` ∈ `reach-off | yt-dlp-missing | bad-request | download-failed | i
 cd host && gofmt -l . && go vet ./... && go test -race ./...   # all green, race-clean
 
 # Extension tests + syntax
-cd ext && node --test                               # queue.js + errors.js, 14 tests
+cd ext && node --test                               # queue.js + errors.js, 15 tests
 node --check background.js && node --check panel.js
 
 # Install (one-time, per machine):
@@ -129,8 +130,12 @@ node --check background.js && node --check panel.js
 - Force an **error** (e.g. a bad URL) and confirm the row shows the real `yt-dlp` error plus the log path, matching the notification text.
 - Confirm the **context menu** entry ("Save with reach-dl") appears on page/link/video right-clicks and enqueues correctly.
 - Close the side panel while a download is running and confirm it **keeps downloading** — reopen the panel and see it progressed or completed.
+- Set a **Save-to** folder in the footer and confirm a file lands there and the done row shows the absolute saved path (not a relative yt-dlp path).
+- Point Save-to at a **nonexistent folder** and confirm the row shows "Download folder problem: …" naming the folder, not a silent fallback.
+- **Clear** the Save-to field and confirm downloads go back to `~/Downloads`.
+- With Save-to empty, set `REACH_DL_DIR` in the browser/native host's environment and confirm it's respected as the fallback.
 
-## 6. What's shipped (three passes)
+## 6. What's shipped (four passes)
 
 1. **One-click downloader** (merged + pushed). Extension + Go host + installer + README.
    - Spec: `docs/superpowers/specs/2026-07-10-reach-dl-one-click-downloader-design.md`
@@ -138,9 +143,12 @@ node --check background.js && node --check panel.js
 2. **Error visibility & reliability** (merged, not yet pushed). Surfaces `yt-dlp`'s real `ERROR:` line (not a misleading tail); a capped run log at `~/.local/share/reach-dl/reach-dl.log` (macOS `~/Library/Logs/reach-dl/`); **User-Agent teleport** → `--user-agent` (keeps Cloudflare `cf_clearance` valid); `yt-dlp -U` staleness hint on HTTP/403 failures.
    - Spec: `docs/superpowers/specs/2026-07-10-reach-dl-error-visibility-design.md`
    - Plan: `docs/superpowers/plans/2026-07-10-reach-dl-error-visibility.md`
-3. **Side panel + queue + pause/resume** (`feat/side-panel-queue`, complete and about to be merged locally, not yet pushed). Turns the one-shot toolbar button into a download manager: side panel with per-item progress/status/controls, a sequential browser-session queue owned by the service worker, pause/resume/cancel (kill the process group / `--continue`), and a "Save with reach-dl" context-menu entry. See §2 for the architecture and §4 for the wire-contract addition.
+3. **Side panel + queue + pause/resume** (merged, not yet pushed). Turns the one-shot toolbar button into a download manager: side panel with per-item progress/status/controls, a sequential browser-session queue owned by the service worker, pause/resume/cancel (kill the process group / `--continue`), and a "Save with reach-dl" context-menu entry. See §2 for the architecture and §4 for the wire-contract addition.
    - Spec: `docs/superpowers/specs/2026-07-12-reach-dl-side-panel-queue-design.md`
    - Plan: `docs/superpowers/plans/2026-07-12-reach-dl-side-panel-queue.md`
+4. **Configurable download destination** (`feat/download-dir`, complete and about to be merged locally, not yet pushed). Adds a **Save-to** field in the panel footer (empty = `~/Downloads`); the host resolves the destination per download (request `dir` → `REACH_DL_DIR` env var → `~/Downloads`), validates it (absolute, exists, is a directory, writable), and fails loudly with `bad-dir` on an invalid explicit value rather than falling back silently — folders are never created. Also fixes done paths to always be absolute (yt-dlp's reported destination is often relative; the host joins it onto the resolved folder). See §3 for `host/config.go`/`ext/panel.*`/`ext/background.js` and §4 for the wire-contract addition.
+   - Spec: `docs/superpowers/specs/2026-07-12-reach-dl-download-destination-design.md`
+   - Plan: `docs/superpowers/plans/2026-07-12-reach-dl-download-destination.md`
 
 ## 7. Deferred / next
 

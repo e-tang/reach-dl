@@ -94,6 +94,17 @@ while running, **Resume**/**Remove** once paused, **Retry**/**Remove** on
 error, **Remove** otherwise. A "Clear finished" button in the footer sweeps
 done/error/canceled rows; the footer also shows the run-log path.
 
+- **Where files land.** The footer has a **"Save to"** field — type a folder
+  path and press Enter (or click away) to save it; leave it empty for the
+  default, `~/Downloads`. `~/` is expanded. The folder **must already
+  exist** — reach-dl never creates folders. If the field is empty, the host
+  falls back to the `REACH_DL_DIR` environment variable (useful if you launch
+  the browser from a shell with it set — it has to be visible to the
+  browser/native host's environment, not just your terminal), then to
+  `~/Downloads`. An invalid folder (missing, not a directory, not writable)
+  fails the download loudly with a "Download folder problem" row naming
+  what's wrong, rather than silently saving somewhere else.
+
 - **Pause** disconnects the download; the host stops `yt-dlp` but leaves the
   partial `.part` file in `~/Downloads`. **Resume** picks that `.part` file up
   where it left off (`yt-dlp --continue`).
