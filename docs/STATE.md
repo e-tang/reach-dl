@@ -56,7 +56,7 @@ Three components — the service worker owns the queue, the panel is a pure view
 
 | Path | Responsibility |
 | --- | --- |
-| `ext/manifest.json` | MV3 manifest, v0.2.0. Permissions `cookies`, `nativeMessaging`, `notifications`, `storage`, `sidePanel`, `contextMenus`; `host_permissions: ["<all_urls>"]`; `background.service_worker` is now a module; `side_panel.default_path = panel.html`. |
+| `ext/manifest.json` | MV3 manifest, v0.3.0. Permissions `cookies`, `nativeMessaging`, `notifications`, `storage`, `sidePanel`, `contextMenus`; `host_permissions: ["<all_urls>"]`; `background.service_worker` is now a module; `side_panel.default_path = panel.html`. |
 | `ext/background.js` | Service worker: owns the queue in `chrome.storage.session`; sequential worker (dispatch/pause/cancel/resume); reads cookies fresh per dispatch; one `connectNative` per download attempt, sending the Save-to folder as an optional `dir` field (read from `chrome.storage.local`, key `downloadDir`) and, when the Reach toggle is off (`chrome.storage.local` key `useReach === false`), an optional `direct: true` field; context-menu + toolbar entry points; badge; notifications; reconciles stale `running` items on boot. |
 | `ext/queue.js` | New — pure queue state machine (no `chrome.*` calls): `makeItem`, `nextRunnable`, `updateItem`, `removeItem`, `clearFinished`, `reconcile`, `summarize`, `badgeFor`. Shared by the service worker and `node --test`. |
 | `ext/errors.js` | New — `errorText(code, detail, logPath)`, extracted so the service worker (notifications) and the panel (error rows) render identical messages; mirrors `host/types.go` error codes. |
