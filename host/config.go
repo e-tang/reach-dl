@@ -63,7 +63,10 @@ func ResolveDownloadDir(reqDir string, getenv func(string) string, home string) 
 	}
 	info, err := os.Stat(dir)
 	if err != nil {
-		return "", fmt.Errorf("%s: %q does not exist", source, dir)
+		if os.IsNotExist(err) {
+			return "", fmt.Errorf("%s: %q does not exist", source, dir)
+		}
+		return "", fmt.Errorf("%s: %q is not accessible: %v", source, dir, err)
 	}
 	if !info.IsDir() {
 		return "", fmt.Errorf("%s: %q is not a directory", source, dir)

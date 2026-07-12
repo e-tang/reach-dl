@@ -147,3 +147,18 @@ func TestResolveDownloadDirEnvErrorNamesSource(t *testing.T) {
 		t.Fatalf("want error naming REACH_DL_DIR, got %v", err)
 	}
 }
+
+// A bad request dir must error even when a valid REACH_DL_DIR sits behind it:
+// source selection happens before validation, never fallback past a typo.
+func TestResolveDownloadDirBadRequestDirDoesNotFallBackToEnv(t *testing.T) {
+	env := t.TempDir()
+	_, err := ResolveDownloadDir(filepath.Join(t.TempDir(), "nope"), func(k string) string {
+		if k == "REACH_DL_DIR" {
+			return env
+		}
+		return ""
+	}, "/home/u")
+	if err == nil || !strings.Contains(err.Error(), "Save-to setting") {
+		t.Fatalf("want Save-to error despite valid env dir, got %v", err)
+	}
+}
