@@ -16,25 +16,35 @@ var percentRe = regexp.MustCompile(`\[download\]\s+([0-9]+(?:\.[0-9]+)?)%`)
 var destRe = regexp.MustCompile(`^\[download\] Destination: (.+)$`)
 var mergeRe = regexp.MustCompile(`^\[Merger\] Merging formats into "(.+)"$`)
 
-// BuildArgs builds the yt-dlp argument list for a proxied, cookie-authenticated
-// download. --newline makes progress emit one line per update (parseable). A
-// non-empty userAgent is passed as --user-agent so cookies bound to the
-// browser's UA (e.g. Cloudflare cf_clearance) stay valid. cont adds
-// --continue to resume a .part file from a paused download (yt-dlp's default,
-// made explicit so user config can't override it).
-func BuildArgs(port int, jar, url, userAgent string, cont bool) []string {
-	args := []string{
-		"--proxy", fmt.Sprintf("http://127.0.0.1:%d", port),
-		"--cookies", jar,
-		"--newline",
+// RunSpec describes one yt-dlp invocation.
+type RunSpec struct {
+	Port      int    // Reach proxy port; ignored when Direct
+	Direct    bool   // true -> no --proxy (the user turned the Reach toggle off)
+	Jar       string // Netscape cookies.txt path
+	URL       string
+	UserAgent string
+	Continue  bool
+}
+
+// BuildArgs builds the yt-dlp argument list for a cookie-authenticated
+// download, proxied through Reach unless s.Direct. --newline makes progress
+// emit one line per update (parseable). A non-empty UserAgent is passed as
+// --user-agent so cookies bound to the browser's UA (e.g. Cloudflare
+// cf_clearance) stay valid. Continue adds --continue to resume a .part file
+// (yt-dlp's default, made explicit so user config can't override it).
+func BuildArgs(s RunSpec) []string {
+	var args []string
+	if !s.Direct {
+		args = append(args, "--proxy", fmt.Sprintf("http://127.0.0.1:%d", s.Port))
 	}
-	if cont {
+	args = append(args, "--cookies", s.Jar, "--newline")
+	if s.Continue {
 		args = append(args, "--continue")
 	}
-	if userAgent != "" {
-		args = append(args, "--user-agent", userAgent)
+	if s.UserAgent != "" {
+		args = append(args, "--user-agent", s.UserAgent)
 	}
-	return append(args, url)
+	return append(args, s.URL)
 }
 
 // ParsePercent pulls the download percentage out of a yt-dlp progress line.

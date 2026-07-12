@@ -37,6 +37,7 @@ type Request struct {
 	UserAgent string   `json:"userAgent"`
 	Continue  bool     `json:"continue"` // resume a paused download's .part file
 	Dir       string   `json:"dir"`      // download destination; empty -> host-side resolution
+	Direct    bool     `json:"direct"`   // true -> no --proxy; download over the machine's own connection
 }
 
 // OutMsg is a status message streamed back to the extension.
