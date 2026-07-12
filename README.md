@@ -94,6 +94,13 @@ while running, **Resume**/**Remove** once paused, **Retry**/**Remove** on
 error, **Remove** otherwise. A "Clear finished" button in the footer sweeps
 done/error/canceled rows; the footer also shows the run-log path.
 
+- **"Download through TYO Reach" toggle.** In the footer, default **ON** —
+  downloads run through your Reach proxy. Turn it **OFF** for videos that
+  aren't geo-blocked: direct downloads don't consume Reach's data allowance
+  and are usually faster, but they fetch over your own connection/IP and
+  don't geo-unblock anything. With the toggle **ON**, Reach must be switched
+  on — otherwise the row shows "Turn TYO Reach ON".
+
 - **Where files land.** The footer has a **"Save to"** field — type a folder
   path and press Enter (or click away) to save it; leave it empty for the
   default, `~/Downloads`. `~/` is expanded. The folder **must already
@@ -137,8 +144,9 @@ done/error/canceled rows; the footer also shows the run-log path.
   "Paused — resumable" even though the file already finished or is still being
   written by the helper; reopening the panel or re-checking the download
   folder clears it up.
-- **Data quota.** Downloads through Reach count against your plan and videos are
-  big — only proxy the ones that are actually geo-blocked.
+- **Data quota.** Downloads through Reach count against your plan and videos
+  are big — use the **"Download through TYO Reach"** toggle above to switch
+  proxying off for anything that isn't geo-blocked.
 - **"yt-dlp isn't installed"** on a queue row (or in a notification) means step 1 above is missing.
 - **When a download fails.** The error row and the notification show `yt-dlp`'s
   actual error and a link to the full log at `~/.local/share/reach-dl/reach-dl.log`

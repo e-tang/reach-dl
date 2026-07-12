@@ -3,7 +3,7 @@
 **Last updated:** 2026-07-12
 **Repo:** `github.com/e-tang/reach-dl` (public, personal/community — deliberately *not* under the TYO Reach brand)
 **Local checkout:** `/data/tyolab/node/reach-dl`, branch `main` (feature work happens on `feat/*` branches, merged locally with `--no-ff`)
-**Push state:** everything through the **configurable download destination pass** (ext v0.3.0) is merged to `main` and **pushed to `origin/main`**. Remember: pushing publishes publicly.
+**Push state:** everything through the **configurable download destination pass** (ext v0.3.0) is merged to `main` and **pushed to `origin/main`**. The **direct-mode pass** (`feat/direct-mode`) is complete and about to be merged locally, not yet pushed. Remember: pushing publishes publicly.
 
 This document is the single-page orientation for anyone (human or agent) resuming work. Authoritative design/plan docs are under `docs/superpowers/` (linked below).
 
@@ -31,9 +31,9 @@ Three components — the service worker owns the queue, the panel is a pure view
         │  chrome.runtime.connectNative("com.e_tang.reach_dl")   (one connection per attempt)
         ▼
    host/  (Go, ~/.local/bin/reach-dl-host) — serve() loop (host/serve.go)
-     resolve Reach proxy port (env REACH_PROXY_PORT → TYOReach config http_port → 8082)
-     verify proxy listening; write teleported cookies to a temp Netscape jar (0600, deleted after)
-     run: yt-dlp --proxy http://127.0.0.1:<port> --cookies <jar> [--continue] [--user-agent <ua>] --newline <url>
+     resolve Reach proxy port (env REACH_PROXY_PORT → TYOReach config http_port → 8082) — skipped in direct mode
+     verify proxy listening; write teleported cookies to a temp Netscape jar (0600, deleted after) — proxy check skipped in direct mode
+     run: yt-dlp [--proxy http://127.0.0.1:<port>] (omitted in direct mode) --cookies <jar> [--continue] [--user-agent <ua>] --newline <url>
      append full run output to the log; stream progress/done/error back up the pipe
         ▼
    file → ~/Downloads;  cookies never leave the machine
@@ -46,6 +46,7 @@ Three components — the service worker owns the queue, the panel is a pure view
 
 - **Pause = disconnect.** The panel's Pause (or Cancel) sends a command; the service worker calls `port.disconnect()` on that item's native connection. `serve()` sees stdin EOF, SIGINTs the whole `yt-dlp` process group (`Setpgid`, so ffmpeg children die too), escalating to SIGKILL after a 3s grace — this keeps the `.part` file. Cancel is the same mechanism, just a different terminal status; it also keeps the `.part` (reach-dl never deletes files).
 - **Resume** re-enqueues the item with `resume:true`; the worker sends `"continue": true` on the next connection, and yt-dlp's `--continue` picks the `.part` file back up.
+- **"Download through TYO Reach" toggle, default ON.** The panel footer checkbox is explicit, opt-out: absent/true = proxied through Reach (unchanged behavior); off sends `"direct": true` and the host skips port resolution and the proxy-listening check and omits `--proxy` entirely — the download runs over the machine's own connection, no Reach quota, no geo-unblocking. Deliberate decision: no silent fallback — toggle ON with Reach not running still surfaces `reach-off`, never auto-drops to direct.
 - **Sequential by design.** One native connection — and one running `yt-dlp` — at a time; the Reach gateway is single-instance, tuned for browsing not bulk transfer. Concurrency is deliberately deferred (§7).
 - **Cookies never stored.** Not in the queue item, not on disk, not in `chrome.storage.session` — `chrome.cookies.getAll({url})` is called fresh at the moment an item is dispatched (needs no open tab).
 - **Queue is browser-session-lived.** On SW restart, `reconcile()` (in `ext/queue.js`) turns any stale `running` item into `paused`+`resume:true` — the old worker's port died with it, so the host already killed its child.
@@ -56,10 +57,10 @@ Three components — the service worker owns the queue, the panel is a pure view
 | Path | Responsibility |
 | --- | --- |
 | `ext/manifest.json` | MV3 manifest, v0.2.0. Permissions `cookies`, `nativeMessaging`, `notifications`, `storage`, `sidePanel`, `contextMenus`; `host_permissions: ["<all_urls>"]`; `background.service_worker` is now a module; `side_panel.default_path = panel.html`. |
-| `ext/background.js` | Service worker: owns the queue in `chrome.storage.session`; sequential worker (dispatch/pause/cancel/resume); reads cookies fresh per dispatch; one `connectNative` per download attempt, sending the Save-to folder as an optional `dir` field (read from `chrome.storage.local`, key `downloadDir`); context-menu + toolbar entry points; badge; notifications; reconciles stale `running` items on boot. |
+| `ext/background.js` | Service worker: owns the queue in `chrome.storage.session`; sequential worker (dispatch/pause/cancel/resume); reads cookies fresh per dispatch; one `connectNative` per download attempt, sending the Save-to folder as an optional `dir` field (read from `chrome.storage.local`, key `downloadDir`) and, when the Reach toggle is off (`chrome.storage.local` key `useReach === false`), an optional `direct: true` field; context-menu + toolbar entry points; badge; notifications; reconciles stale `running` items on boot. |
 | `ext/queue.js` | New — pure queue state machine (no `chrome.*` calls): `makeItem`, `nextRunnable`, `updateItem`, `removeItem`, `clearFinished`, `reconcile`, `summarize`, `badgeFor`. Shared by the service worker and `node --test`. |
 | `ext/errors.js` | New — `errorText(code, detail, logPath)`, extracted so the service worker (notifications) and the panel (error rows) render identical messages; mirrors `host/types.go` error codes. |
-| `ext/panel.html` / `ext/panel.css` / `ext/panel.js` | The side panel: renders the queue from `chrome.storage.session` via `onChanged`, sends `{cmd,id}` runtime messages for pause/resume/cancel/retry/remove/clearFinished. Footer also has a **Save-to** text field (`#dir`), persisted to `chrome.storage.local` (`downloadDir`) on Enter/blur; empty = default `~/Downloads`. Otherwise no state of its own. |
+| `ext/panel.html` / `ext/panel.css` / `ext/panel.js` | The side panel: renders the queue from `chrome.storage.session` via `onChanged`, sends `{cmd,id}` runtime messages for pause/resume/cancel/retry/remove/clearFinished. Footer also has a **Save-to** text field (`#dir`), persisted to `chrome.storage.local` (`downloadDir`) on Enter/blur; empty = default `~/Downloads`; and a **"Download through TYO Reach"** checkbox (`#reach`), persisted to `chrome.storage.local` (`useReach`) on change — default ON (absent/true = proxied), unchecked = direct. Otherwise no state of its own. |
 | `ext/package.json` | New — `{"type":"module"}` so `node --test` treats `ext/*.js` as ES modules; ignored by Chrome. |
 | `ext/queue.test.js` / `ext/errors.test.js` | `node --test` unit tests for `queue.js` and `errors.js` (15 tests total). |
 | `ext/icons/` | Toolbar icons (48/128 PNG). |
@@ -71,9 +72,9 @@ Three components — the service worker owns the queue, the panel is a pure view
 | `host/config.go` | `ResolvePort` (proxy-port resolution + TYOReach config path) and `ResolveDownloadDir` — request `dir` (panel's Save-to setting) → `REACH_DL_DIR` env var → `~/Downloads`; validates the resolved path (absolute, exists, is a directory, writable-probed) and returns a loud error naming the source/path/problem rather than falling back silently. Folders are never created. (Old bare `DownloadsDir` helper removed.) |
 | `host/cookies.go` | Chrome cookie → Netscape `cookies.txt` jar (0600). |
 | `host/proxy.go` | "Is the Reach proxy listening?" TCP check. |
-| `host/runner.go` | `BuildArgs` (incl. `--continue`, `--user-agent`); `RunDownload` is cancelable — starts the child with `Setpgid: true` and, on `stop`, SIGINTs the process group (keeps the `.part`), SIGKILL after a 3s grace; `ParsePercent`, `ErrorLine`. |
+| `host/runner.go` | `BuildArgs(RunSpec)` — `RunSpec{Port, Direct, Jar, URL, UserAgent, Continue}`; omits `--proxy` when `Direct` (incl. `--continue`, `--user-agent` otherwise); `RunDownload` is cancelable — starts the child with `Setpgid: true` and, on `stop`, SIGINTs the process group (keeps the `.part`), SIGKILL after a 3s grace; `ParsePercent`, `ErrorLine`. |
 | `host/logging.go` | `LogPath()` (OS-specific) + best-effort size-capped `AppendLog()`. |
-| `host/*_test.go` | 59 unit tests (framing, config incl. `ResolveDownloadDir` precedence/validation, cookies, proxy, runner incl. a real-subprocess kill test, handler with fakes incl. the interrupted-run and bad-dir paths, `serve()` incl. EOF-mid-run and busy-rejection, logging) — `go test -race`. |
+| `host/*_test.go` | 62 unit tests (framing, config incl. `ResolveDownloadDir` precedence/validation, cookies, proxy, runner incl. `RunSpec`/direct-mode arg-building and a real-subprocess kill test, handler with fakes incl. the interrupted-run, bad-dir, and direct-mode paths, `serve()` incl. EOF-mid-run and busy-rejection, logging) — `go test -race`. |
 | `install/install-host.sh` | `install-host.sh <EXTENSION_ID>` — builds host → `~/.local/bin/reach-dl-host`, writes native-messaging manifests. |
 | `reach-dl` | Pre-existing bash CLI wrapper (`yt-dlp` through the Reach proxy). The Go host mirrors its port-resolution logic. |
 | `version.json` | Source of truth for the extension version (`{"ext": {version, builttime}}`) — house versioning convention; never edit versions by hand. |
@@ -91,9 +92,10 @@ Native messaging: **4-byte little-endian length prefix + UTF-8 JSON**, both dire
   "cookies": [ { "domain","name","value","path","secure","hostOnly","httpOnly","expirationDate","session" } ],
   "userAgent": "Mozilla/5.0 …",
   "continue": true,
-  "dir": "~/Videos" }
+  "dir": "~/Videos",
+  "direct": true }
 ```
-`userAgent` is optional; absent → host omits `--user-agent` (unchanged behavior). `continue` is optional and additive: absent/false → unchanged behavior; `true` → the host appends `--continue` so yt-dlp resumes the `.part` file left by a paused/canceled/interrupted run. Sent by the extension only when resuming an item (`resume:true` in the queue). `dir` is optional — the panel's Save-to setting; empty/absent → the host falls back to `REACH_DL_DIR` → `~/Downloads`; an invalid value from either explicit source fails the request with `bad-dir` (never falls back silently).
+`userAgent` is optional; absent → host omits `--user-agent` (unchanged behavior). `continue` is optional and additive: absent/false → unchanged behavior; `true` → the host appends `--continue` so yt-dlp resumes the `.part` file left by a paused/canceled/interrupted run. Sent by the extension only when resuming an item (`resume:true` in the queue). `dir` is optional — the panel's Save-to setting; empty/absent → the host falls back to `REACH_DL_DIR` → `~/Downloads`; an invalid value from either explicit source fails the request with `bad-dir` (never falls back silently). `direct` is optional; absent/false → unchanged behavior, proxied through Reach; `true` → the host skips proxy-port resolution and the proxy-listening check and omits `--proxy`, so the download runs over the machine's own connection. Sent by the extension only when the panel's Reach toggle is off.
 
 **Connection lifecycle:** one request per connection. Disconnecting the port (extension-initiated, for pause/cancel, or the browser closing) is observed by the host's `serve()` loop as stdin EOF; EOF while a request is running kills the `yt-dlp` process group (SIGINT, then SIGKILL after a 3s grace) and the host exits — nothing is sent back, since nobody is listening. `serve()` still supports multiple sequential requests on one connection (kept for compatibility/tests), but the real extension only ever sends one.
 
@@ -134,8 +136,11 @@ node --check background.js && node --check panel.js
 - Point Save-to at a **nonexistent folder** and confirm the row shows "Download folder problem: …" naming the folder, not a silent fallback.
 - **Clear** the Save-to field and confirm downloads go back to `~/Downloads`.
 - With Save-to empty, set `REACH_DL_DIR` in the browser/native host's environment and confirm it's respected as the fallback.
+- Turn the **"Download through TYO Reach"** toggle **off** with Reach stopped and confirm the download still succeeds, running direct (no `--proxy`).
+- Leave the toggle **on** with Reach stopped and confirm the row still shows the `reach-off` error ("Turn TYO Reach ON") — no silent fallback to direct.
+- On a fresh profile (no `useReach` key set yet), confirm the toggle defaults to **checked** (proxied through Reach).
 
-## 6. What's shipped (four passes)
+## 6. What's shipped (five passes)
 
 1. **One-click downloader** (merged + pushed). Extension + Go host + installer + README.
    - Spec: `docs/superpowers/specs/2026-07-10-reach-dl-one-click-downloader-design.md`
@@ -149,6 +154,9 @@ node --check background.js && node --check panel.js
 4. **Configurable download destination** (`feat/download-dir`, complete and about to be merged locally, not yet pushed). Adds a **Save-to** field in the panel footer (empty = `~/Downloads`); the host resolves the destination per download (request `dir` → `REACH_DL_DIR` env var → `~/Downloads`), validates it (absolute, exists, is a directory, writable), and fails loudly with `bad-dir` on an invalid explicit value rather than falling back silently — folders are never created. Also fixes done paths to always be absolute (yt-dlp's reported destination is often relative; the host joins it onto the resolved folder). See §3 for `host/config.go`/`ext/panel.*`/`ext/background.js` and §4 for the wire-contract addition.
    - Spec: `docs/superpowers/specs/2026-07-12-reach-dl-download-destination-design.md`
    - Plan: `docs/superpowers/plans/2026-07-12-reach-dl-download-destination.md`
+5. **Direct mode** (`feat/direct-mode`, complete, about to be merged locally, not yet pushed). Adds a **"Download through TYO Reach"** toggle in the panel footer, default **ON** (`chrome.storage.local` key `useReach`, absent = true). Turning it off sends `direct: true`; the host skips proxy-port resolution and the proxy-listening check and omits `--proxy` — the download runs over the machine's own connection/IP, no Reach quota consumed, no geo-unblocking. Toggle on with Reach not running is unchanged: the `reach-off` error. `BuildArgs` was refactored to take a `RunSpec` struct (see §3). No new error codes. See §2 for the architecture note, §3 for `ext/background.js`/`ext/panel.*`/`host/runner.go`, and §4 for the wire-contract addition.
+   - Spec: `docs/superpowers/specs/2026-07-12-reach-dl-direct-mode-design.md`
+   - Plan: `docs/superpowers/plans/2026-07-12-reach-dl-direct-mode.md`
 
 ## 7. Deferred / next
 
