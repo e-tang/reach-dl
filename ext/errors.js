@@ -11,6 +11,9 @@ export function errorText(code, detail, logPath) {
       return "yt-dlp isn't installed. Setup: " + INSTALL_URL;
     case "bad-request":
       return "Nothing to download on this page.";
+    case "bad-dir":
+      return "Download folder problem: " + (detail || "invalid folder") +
+        "\n· fix the Save-to folder in the panel (leave empty for ~/Downloads)";
     default: {
       let msg = "Download failed: " + (detail || "unknown error");
       if (looksHttpError(detail)) {
