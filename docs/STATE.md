@@ -140,7 +140,7 @@ node --check background.js && node --check panel.js
 - Leave the toggle **on** with Reach stopped and confirm the row still shows the `reach-off` error ("Turn TYO Reach ON") — no silent fallback to direct.
 - On a fresh profile (no `useReach` key set yet), confirm the toggle defaults to **checked** (proxied through Reach).
 
-## 6. What's shipped (five passes)
+## 6. What's shipped (six passes)
 
 1. **One-click downloader** (merged + pushed). Extension + Go host + installer + README.
    - Spec: `docs/superpowers/specs/2026-07-10-reach-dl-one-click-downloader-design.md`
