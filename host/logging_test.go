@@ -1,9 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -46,5 +48,35 @@ func TestAppendLogBestEffortDoesNotPanicOnBadPath(t *testing.T) {
 func TestLogPathNonEmpty(t *testing.T) {
 	if LogPath() == "" {
 		t.Fatal("LogPath returned empty")
+	}
+}
+
+func TestAppendLogConcurrentWritesDoNotCorrupt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "reach-dl.log")
+	const n = 20
+	var wg sync.WaitGroup
+	wg.Add(n)
+	for i := 0; i < n; i++ {
+		go func(i int) {
+			defer wg.Done()
+			AppendLog(path, fmt.Sprintf("line-%d\n", i))
+		}(i)
+	}
+	wg.Wait()
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	if len(lines) != n {
+		t.Fatalf("expected %d complete, non-interleaved lines, got %d: %q", n, len(lines), data)
+	}
+	seen := map[string]bool{}
+	for _, line := range lines {
+		if seen[line] {
+			t.Fatalf("duplicate/corrupted line %q in %q", line, data)
+		}
+		seen[line] = true
 	}
 }
