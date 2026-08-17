@@ -16,6 +16,16 @@
       <input id="reach" type="checkbox" checked>
       Download through TYO Reach
     </label>
+    <label id="parallel">
+      <input id="parallelToggle" type="checkbox" checked>
+      Download in parallel across sites
+    </label>
+    <label id="fullparallel">
+      <input id="fullParallelToggle" type="checkbox">
+      Full parallel (ignore site) — max
+      <input id="maxConcurrent" type="number" min="1" max="20" value="6">
+      concurrent
+    </label>
     <label id="saveto">
       Save to
       <input id="dir" type="text" placeholder="~/Downloads (default)" spellcheck="false">

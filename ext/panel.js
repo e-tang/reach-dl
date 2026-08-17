@@ -1,7 +1,7 @@
 // Side panel: renders the queue from chrome.storage.session and sends
 // {cmd,id} commands to the service worker. No state of its own.
 
-import { STATUS, summarize } from "./queue.js";
+import { STATUS, summarize, clampMaxConcurrent } from "./queue.js";
 import { errorText } from "./errors.js";
 
 const list = document.getElementById("list");
@@ -9,6 +9,10 @@ const summary = document.getElementById("summary");
 const logpath = document.getElementById("logpath");
 const dirInput = document.getElementById("dir");
 const reachInput = document.getElementById("reach");
+const parallelInput = document.getElementById("parallelToggle");
+const fullParallelInput = document.getElementById("fullParallelToggle");
+const fullParallelRow = document.getElementById("fullparallel");
+const maxConcurrentInput = document.getElementById("maxConcurrent");
 
 async function send(cmd, id) {
   try {
@@ -44,6 +48,32 @@ reachInput.addEventListener("change", () => {
     .catch((e) => showCommandError(e.message));
 });
 
+function updateFullParallelEnabled() {
+  const enabled = parallelInput.checked;
+  fullParallelInput.disabled = !enabled;
+  maxConcurrentInput.disabled = !enabled || !fullParallelInput.checked;
+  fullParallelRow.classList.toggle("disabled", !enabled);
+}
+
+parallelInput.addEventListener("change", () => {
+  updateFullParallelEnabled();
+  chrome.storage.local.set({ parallel: parallelInput.checked })
+    .catch((e) => showCommandError(e.message));
+});
+
+fullParallelInput.addEventListener("change", () => {
+  updateFullParallelEnabled();
+  chrome.storage.local.set({ fullParallel: fullParallelInput.checked })
+    .catch((e) => showCommandError(e.message));
+});
+
+maxConcurrentInput.addEventListener("change", () => {
+  const value = clampMaxConcurrent(Number(maxConcurrentInput.value));
+  maxConcurrentInput.value = value;
+  chrome.storage.local.set({ maxConcurrent: value })
+    .catch((e) => showCommandError(e.message));
+});
+
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "session") return;
   if (changes.queue) render(changes.queue.newValue || []);
@@ -54,10 +84,18 @@ async function load() {
   const { queue = [], logPath = "" } = await chrome.storage.session.get(["queue", "logPath"]);
   render(queue);
   if (logPath) logpath.textContent = "Log: " + logPath;
-  const { downloadDir = "", useReach = true } =
-    await chrome.storage.local.get(["downloadDir", "useReach"]);
+  const {
+    downloadDir = "", useReach = true,
+    parallel = true, fullParallel = false, maxConcurrent = 6,
+  } = await chrome.storage.local.get(
+    ["downloadDir", "useReach", "parallel", "fullParallel", "maxConcurrent"]
+  );
   dirInput.value = downloadDir;
   reachInput.checked = useReach !== false;
+  parallelInput.checked = parallel !== false;
+  fullParallelInput.checked = fullParallel === true;
+  maxConcurrentInput.value = clampMaxConcurrent(maxConcurrent);
+  updateFullParallelEnabled();
 }
 
 function render(queue) {
