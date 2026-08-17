@@ -122,3 +122,16 @@ test("badgeFor: running percent > queued count > empty", () => {
   assert.equal(badgeFor([{ status: STATUS.QUEUED }, { status: STATUS.QUEUED }]).text, "2");
   assert.equal(badgeFor([{ status: STATUS.DONE }]).text, "");
 });
+
+test("badgeFor shows the running count (not a percent) when more than one is running", () => {
+  const q = [
+    { status: STATUS.RUNNING, percent: 10 },
+    { status: STATUS.RUNNING, percent: 90 },
+    { status: STATUS.QUEUED },
+  ];
+  assert.equal(badgeFor(q).text, "2");
+});
+
+test("badgeFor still shows percent when exactly one is running", () => {
+  assert.equal(badgeFor([{ status: STATUS.RUNNING, percent: 55 }]).text, "55%");
+});

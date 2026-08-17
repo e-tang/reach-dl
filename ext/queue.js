@@ -80,8 +80,11 @@ export function summarize(queue) {
 }
 
 export function badgeFor(queue) {
-  const running = queue.find((it) => it.status === STATUS.RUNNING);
-  if (running) return { text: Math.round(running.percent) + "%", color: "#888888" };
+  const running = queue.filter((it) => it.status === STATUS.RUNNING);
+  if (running.length === 1) {
+    return { text: Math.round(running[0].percent) + "%", color: "#888888" };
+  }
+  if (running.length > 1) return { text: String(running.length), color: "#888888" };
   const s = summarize(queue);
   if (s.queued > 0) return { text: String(s.queued), color: "#888888" };
   return { text: "", color: "#888888" };
