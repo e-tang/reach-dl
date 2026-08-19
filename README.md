@@ -55,12 +55,14 @@ REACH_DL_COOKIES_BROWSER=brave reach-dl "https://www.youtube.com/watch?v=..."
 ## Browser download manager (optional)
 
 A sideloaded Chromium extension adds a side-panel download manager. Click the
-toolbar button — or right-click a page, a link, or a video and choose **"Save
-with reach-dl"** — to queue the video for download, locally, through your
-Reach proxy, using your own login. Nothing leaves your machine: the page URL
-and your site cookies go straight to a local helper that runs `yt-dlp` on your
-own computer. There is no server or message broker — the browser launches the
-helper directly over a local pipe, one connection per download.
+toolbar button to open the panel, then click **"Download this page"** — or
+skip the panel and right-click a page, a link, or a video and choose **"Save
+with reach-dl"** to queue it immediately — to download the video, locally,
+through your Reach proxy, using your own login. Nothing leaves your machine:
+the page URL and your site cookies go straight to a local helper that runs
+`yt-dlp` on your own computer. There is no server or message broker — the
+browser launches the helper directly over a local pipe, one connection per
+download attempt.
 
 **Legitimate uses only** — your own uploads, Creative Commons, public-domain, or
 fair-use clips. Respect each site's terms and copyright.
@@ -83,16 +85,30 @@ permissions) — reload the unpacked extension from `chrome://extensions`
 ### Use
 
 Turn TYO Reach **on**, open a video page, and click the toolbar button — it
-opens the side panel and adds the page to the queue. You can also right-click
-a page, a link, or a video and choose **"Save with reach-dl"**.
+just opens the side panel. Click **"Download this page"** in the panel header
+to queue whatever tab is currently active (switch tabs and click it again to
+queue a different page without closing the panel). You can also right-click
+a page, a link, or a video and choose **"Save with reach-dl"** to queue it
+immediately without opening the panel first.
 
-Downloads run **one at a time** — the Reach gateway is single-instance, tuned
-for browsing rather than bulk transfer — so add as many videos as you like and
-they process in order. Each row in the panel shows a title, status, and
-progress bar, with controls that change with status: **Pause**/**Cancel**
-while running, **Resume**/**Remove** once paused, **Retry**/**Remove** on
-error, **Remove** otherwise. A "Clear finished" button in the footer sweeps
-done/error/canceled rows; the footer also shows the run-log path.
+By default, downloads from **different sites run in parallel** — at most one
+active download per site at a time, but as many distinct sites as are queued
+run concurrently, uncapped. Two footer toggles control this:
+
+- **"Download in parallel across sites"** — default **ON**. Turn it **OFF**
+  to go back to strictly one download at a time, regardless of site.
+- **"Full parallel (ignore site)"** — default **OFF**, only available while
+  the toggle above is on. Turns off the one-per-site rule entirely and runs
+  up to a max-concurrent number you set (default 6, 1–20) at once, even
+  multiple downloads from the same site.
+
+Each row in the panel shows a title, status, and progress bar, with controls
+that change with status: **Pause**/**Cancel** while running,
+**Resume**/**Remove** once paused, **Retry**/**Remove** on error, **Remove**
+otherwise. The toolbar badge shows a running count when more than one
+download is active, or that download's percent when only one is. A "Clear
+finished" button in the footer sweeps done/error/canceled rows; the footer
+also shows the run-log path.
 
 - **"Download through TYO Reach" toggle.** In the footer, default **ON** —
   downloads run through your Reach proxy. Turn it **OFF** for videos that

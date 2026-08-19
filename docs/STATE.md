@@ -1,6 +1,6 @@
 # reach-dl — current state (handoff)
 
-**Last updated:** 2026-08-17
+**Last updated:** 2026-08-19
 **Repo:** `github.com/e-tang/reach-dl` (public, personal/community — deliberately *not* under the TYO Reach brand)
 **Local checkout:** `/data/tyolab/node/reach-dl`, branch `main` (feature work happens on `feat/*` branches, merged locally with `--no-ff`)
 **Push state:** everything through the **configurable download destination pass** (ext v0.3.0) is merged to `main` and **pushed to `origin/main`**. The **direct-mode pass** (`feat/direct-mode`) is complete and about to be merged locally, not yet pushed. Remember: pushing publishes publicly.
@@ -11,7 +11,7 @@ This document is the single-page orientation for anyone (human or agent) resumin
 
 ## 1. What it is
 
-A **local, private download manager** for [TYO Reach](https://reach.tyo.com.au) users. A sideloaded Chromium extension adds a side panel with a queue; the toolbar button (or a "Save with reach-dl" context-menu entry) queues the video on the current page/link — downloaded through the user's Reach proxy, using their own site cookies, entirely on their own machine.
+A **local, private download manager** for [TYO Reach](https://reach.tyo.com.au) users. A sideloaded Chromium extension adds a side panel with a queue; the toolbar button just opens the panel (click "Download this page" there to queue the active tab), or a "Save with reach-dl" context-menu entry queues the current page/link/video immediately — downloaded through the user's Reach proxy, using their own site cookies, entirely on their own machine.
 
 **Core principle — local-only:** the page URL and cookies go *browser → local OS pipe → `yt-dlp`*, never over a network. There is **no server, no broker, no daemon**. The browser launches a short-lived Go host over native messaging for each download attempt; the host runs the user-installed `yt-dlp` and exits. This is the product's privacy story, not an implementation accident.
 
@@ -22,11 +22,12 @@ A **local, private download manager** for [TYO Reach](https://reach.tyo.com.au) 
 Three components — the service worker owns the queue, the panel is a pure view, the host runs one download per native connection — one additive wire contract, no persistent processes.
 
 ```
-[toolbar click / context menu]  ──▶  ext/background.js (MV3 service worker)
+[panel Download button / context menu]  ──▶  ext/background.js (MV3 service worker)
+   (toolbar click just opens the panel — it no longer enqueues by itself)
    owns the queue: chrome.storage.session, key "queue" (survives SW restarts,
    dies with the browser by design)
-   sequential worker (ext/queue.js is the pure, unit-tested state machine):
-   for the item at the head of the queue —
+   reentrant worker, up to N concurrent (ext/queue.js is the pure, unit-tested
+   state machine): for each runnable item allowed by the current capacity —
      reads cookies fresh: chrome.cookies.getAll({url})     (never stored)
         │  chrome.runtime.connectNative("com.e_tang.reach_dl")   (one connection per attempt)
         ▼
@@ -39,9 +40,10 @@ Three components — the service worker owns the queue, the panel is a pure view
    file → ~/Downloads;  cookies never leave the machine
 
 [ext/panel.html/js — side panel]  ── pure view: renders chrome.storage.session
-   via chrome.storage.onChanged, sends {cmd,id} runtime messages (enqueue via
-   toolbar/context-menu; pause/resume/cancel/retry/remove/clearFinished from
-   the panel) back to the service worker. No queue state of its own.
+   via chrome.storage.onChanged, sends {cmd,...} runtime messages (enqueue via
+   its own Download button or the context menu; pause/resume/cancel/retry/
+   remove/clearFinished from the panel) back to the service worker. No queue
+   state of its own.
 ```
 
 - **Pause = disconnect.** The panel's Pause (or Cancel) sends a command; the service worker calls `port.disconnect()` on that item's native connection. `serve()` sees stdin EOF, SIGINTs the whole `yt-dlp` process group (`Setpgid`, so ffmpeg children die too), escalating to SIGKILL after a 3s grace — this keeps the `.part` file. Cancel is the same mechanism, just a different terminal status; it also keeps the `.part` (reach-dl never deletes files).
@@ -56,13 +58,13 @@ Three components — the service worker owns the queue, the panel is a pure view
 
 | Path | Responsibility |
 | --- | --- |
-| `ext/manifest.json` | MV3 manifest, v0.3.0. Permissions `cookies`, `nativeMessaging`, `notifications`, `storage`, `sidePanel`, `contextMenus`; `host_permissions: ["<all_urls>"]`; `background.service_worker` is now a module; `side_panel.default_path = panel.html`. |
+| `ext/manifest.json` | MV3 manifest (version tracked in `version.json`, don't hardcode it here — see `update-version.sh`). Permissions `cookies`, `nativeMessaging`, `notifications`, `storage`, `sidePanel`, `contextMenus`; `host_permissions: ["<all_urls>"]`; `background.service_worker` is now a module; `side_panel.default_path = panel.html`. |
 | `ext/background.js` | Service worker: owns the queue in `chrome.storage.session`; a reentrant worker (`pump()`) dispatches into an `activeDownloads` map keyed by item id, honoring the `parallel`/`fullParallel`/`maxConcurrent` settings (§2) for how many downloads and which sites may run at once; reads cookies fresh per dispatch; one `connectNative` per download attempt, sending the Save-to folder as an optional `dir` field (read from `chrome.storage.local`, key `downloadDir`) and, when the Reach toggle is off (`chrome.storage.local` key `useReach === false`), an optional `direct: true` field; context-menu + toolbar entry points; badge; notifications; reconciles stale `running` items on boot. |
 | `ext/queue.js` | Pure queue state machine (no `chrome.*` calls): `makeItem`, `nextRunnable` (now takes an optional `runningHostnames` set for per-site-serial mode), `updateItem`, `removeItem`, `clearFinished`, `reconcile`, `summarize`, `badgeFor` (shows a running *count* when >1 item is running), `hostnameOf`, `clampMaxConcurrent`. Shared by the service worker, the panel, and `node --test`. |
 | `ext/errors.js` | New — `errorText(code, detail, logPath)`, extracted so the service worker (notifications) and the panel (error rows) render identical messages; mirrors `host/types.go` error codes. |
 | `ext/panel.html` / `ext/panel.css` / `ext/panel.js` | The side panel: renders the queue from `chrome.storage.session` via `onChanged`, sends `{cmd,id}` runtime messages for pause/resume/cancel/retry/remove/clearFinished. Footer also has a **Save-to** text field (`#dir`), persisted to `chrome.storage.local` (`downloadDir`) on Enter/blur; empty = default `~/Downloads`; a **"Download through TYO Reach"** checkbox (`#reach`), persisted to `chrome.storage.local` (`useReach`) on change — default ON (absent/true = proxied), unchecked = direct; a **"Download in parallel across sites"** checkbox (`#parallelToggle` → `parallel`, default ON) and a nested **"Full parallel"** checkbox + max-concurrent number field (`#fullParallelToggle`/`#maxConcurrent` → `fullParallel`/`maxConcurrent`, default OFF/6, disabled unless `parallel` is checked). Otherwise no state of its own. |
 | `ext/package.json` | New — `{"type":"module"}` so `node --test` treats `ext/*.js` as ES modules; ignored by Chrome. |
-| `ext/queue.test.js` / `ext/errors.test.js` | `node --test` unit tests for `queue.js` and `errors.js` (15 tests total). |
+| `ext/queue.test.js` / `ext/errors.test.js` | `node --test` unit tests for `queue.js` and `errors.js` (23 tests total). |
 | `ext/icons/` | Toolbar icons (48/128 PNG). |
 | `host/main.go` | Wires real dependencies into `Handler`; hands the stdin reader to `serve()`; ignores SIGPIPE. |
 | `host/serve.go` | New — the native-messaging serve loop: reads one framed request, runs `Handle` synchronously while a watcher goroutine reads ahead for EOF (closes the request's stop channel, kills the download) or a next frame (rejected as "busy" via a short grace window if it arrives mid-run — the real extension never does this). |
@@ -74,7 +76,7 @@ Three components — the service worker owns the queue, the panel is a pure view
 | `host/proxy.go` | "Is the Reach proxy listening?" TCP check. |
 | `host/runner.go` | `BuildArgs(RunSpec)` — `RunSpec{Port, Direct, Jar, URL, UserAgent, Continue}`; omits `--proxy` when `Direct` (incl. `--continue`, `--user-agent` otherwise); `RunDownload` is cancelable — starts the child with `Setpgid: true` and, on `stop`, SIGINTs the process group (keeps the `.part`), SIGKILL after a 3s grace; `ParsePercent`, `ErrorLine`. |
 | `host/logging.go` | `LogPath()` (OS-specific) + best-effort size-capped, `flock`-serialized `AppendLog()` — safe against concurrent host processes writing at once under parallel downloads. |
-| `host/*_test.go` | 62 unit tests (framing, config incl. `ResolveDownloadDir` precedence/validation, cookies, proxy, runner incl. `RunSpec`/direct-mode arg-building and a real-subprocess kill test, handler with fakes incl. the interrupted-run, bad-dir, and direct-mode paths, `serve()` incl. EOF-mid-run and busy-rejection, logging) — `go test -race`. |
+| `host/*_test.go` | 63 unit tests (framing, config incl. `ResolveDownloadDir` precedence/validation, cookies, proxy, runner incl. `RunSpec`/direct-mode arg-building and a real-subprocess kill test, handler with fakes incl. the interrupted-run, bad-dir, and direct-mode paths, `serve()` incl. EOF-mid-run and busy-rejection, logging incl. a concurrent-writers race test) — `go test -race`. |
 | `install/install-host.sh` | `install-host.sh <EXTENSION_ID>` — builds host → `~/.local/bin/reach-dl-host`, writes native-messaging manifests. |
 | `reach-dl` | Pre-existing bash CLI wrapper (`yt-dlp` through the Reach proxy). The Go host mirrors its port-resolution logic. |
 | `version.json` | Source of truth for the extension version (`{"ext": {version, builttime}}`) — house versioning convention; never edit versions by hand. |
@@ -114,7 +116,7 @@ Error `code` ∈ `reach-off | yt-dlp-missing | bad-request | download-failed | i
 cd host && gofmt -l . && go vet ./... && go test -race ./...   # all green, race-clean
 
 # Extension tests + syntax
-cd ext && node --test                               # queue.js + errors.js, 15 tests
+cd ext && node --test                               # queue.js + errors.js, 23 tests
 node --check background.js && node --check panel.js
 
 # Install (one-time, per machine):
@@ -125,7 +127,14 @@ node --check background.js && node --check panel.js
 
 **Still pending (needs a real browser + GUI — cannot be done by a headless agent):** the end-to-end browser smoke test. With the extension reloaded (manifest changed) and `install-host.sh` re-run:
 
-- Enqueue two videos (toolbar button on one tab, context menu on another) and confirm they process **sequentially** — the second doesn't start until the first finishes.
+- Enqueue two videos (the panel's Download button on one tab, context menu on another) and confirm they queue correctly.
+- Click the toolbar button and confirm it only opens the panel — it does **not** enqueue the current tab. In the panel, click **"Download this page"** and confirm it queues whatever tab is currently active; switch tabs and click it again and confirm the newly-active tab is queued (not the original one).
+- With the default settings (parallel ON, full-parallel OFF): queue two videos from different sites and confirm both run **concurrently**; queue two videos from the *same* site and confirm the second waits for the first.
+- Turn on **"Full parallel"** with a low max (e.g. 2) and queue 3+ same-site videos; confirm only 2 run at once and the third starts as soon as a slot frees, not after all others finish.
+- Turn off **"Download in parallel across sites"** entirely and confirm downloads run strictly **sequentially** again, regardless of site — the pre-this-feature behavior.
+- With 2+ downloads running, confirm the toolbar badge shows a running **count** (not a percent); with exactly 1 running, confirm it shows that item's percent.
+- With two different-site downloads running, **Pause** one specific row and confirm only that one stops (the other keeps progressing); **Resume** it and confirm it picks up correctly; **Cancel** the other and confirm it stops cleanly.
+- Set Full parallel on with a max value, close the panel, reopen it, and confirm the toggles and number field still reflect the saved settings.
 - **Pause** a running download, confirm the `.part` file stays in `~/Downloads` and the row shows "Paused — resumable"; hit **Resume** and confirm it picks up (not restarts) and completes.
 - **Cancel** a running download; confirm the `.part` stays and the row moves to a removable terminal state.
 - **Cancel-while-starting** — cancel an item in the moment between dispatch and the host connecting (before the first progress line); confirm no orphaned `yt-dlp` process and the row settles cleanly.
@@ -140,7 +149,7 @@ node --check background.js && node --check panel.js
 - Leave the toggle **on** with Reach stopped and confirm the row still shows the `reach-off` error ("Turn TYO Reach ON") — no silent fallback to direct.
 - On a fresh profile (no `useReach` key set yet), confirm the toggle defaults to **checked** (proxied through Reach).
 
-## 6. What's shipped (six passes)
+## 6. What's shipped (seven passes)
 
 1. **One-click downloader** (merged + pushed). Extension + Go host + installer + README.
    - Spec: `docs/superpowers/specs/2026-07-10-reach-dl-one-click-downloader-design.md`
@@ -161,6 +170,8 @@ node --check background.js && node --check panel.js
 6. **Parallel downloads** (`feat/parallel-downloads`, complete, not yet merged). Adds two panel toggles: **"Download in parallel across sites"** (default ON) allows more than one download to run at once, one per hostname, with different sites running concurrently and no total cap; a nested **"Full parallel"** toggle (default OFF) ignores site grouping entirely and caps total concurrency at a user-set `maxConcurrent` (default 6, clamped 1–20). Turning the parallel toggle off restores the original strictly-sequential behavior. `ext/background.js`'s single `active` var became an `activeDownloads` map keyed by item id; `ext/queue.js` gained `hostnameOf`/`clampMaxConcurrent` and an extended `nextRunnable(queue, runningHostnames)`. Also fixes a latent host-side race: `host/logging.go`'s `AppendLog()` now holds an `flock` across its stat/truncate/append sequence, since parallel host processes can now genuinely write to the shared log concurrently. See §2 for the architecture note, §3 for the touched files, and no wire-contract change — entirely extension-side plus the one host logging fix.
    - Spec: `docs/superpowers/specs/2026-08-17-reach-dl-parallel-downloads-design.md`
    - Plan: `docs/superpowers/plans/2026-08-17-reach-dl-parallel-downloads.md`
+
+7. **Toolbar button opens panel only; new in-panel Download button** (`feat/parallel-downloads`, complete, not yet merged; done directly after the parallel-downloads pass, no separate spec/plan doc — small enough to skip that ceremony). `chrome.action.onClicked` no longer enqueues the current tab, it only opens the side panel (`chrome.sidePanel.open`). A new **"Download this page"** button in the panel header queries the currently active tab (`chrome.tabs.query({active:true, currentWindow:true})`, no new permission needed — `host_permissions: ["<all_urls>"]` already exposes `url`/`title`) and sends the existing `{cmd:"enqueue", url, title}` runtime message, so it goes through the same `enqueue()` → `pump()` path (and the same concurrency rules from pass 6) as the context menu already did. The context menu itself is unchanged — still enqueues immediately on right-click. See §2 for the architecture note and §3 for `ext/background.js`/`ext/panel.*`.
 
 ## 7. Deferred / next
 
