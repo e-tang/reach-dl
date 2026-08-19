@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "reach-dl",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Save the video you're watching — locally, through your TYO Reach proxy, with your own login.",
   "permissions": [
     "cookies",
