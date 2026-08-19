@@ -7,7 +7,10 @@
 </head>
 <body>
   <header>
-    <h1>reach-dl</h1>
+    <div class="title-row">
+      <h1>reach-dl</h1>
+      <button id="download">Download this page</button>
+    </div>
     <div id="summary"></div>
   </header>
   <ul id="list"></ul>
@@ -15,6 +18,16 @@
     <label id="usereach">
       <input id="reach" type="checkbox" checked>
       Download through TYO Reach
+    </label>
+    <label id="parallel">
+      <input id="parallelToggle" type="checkbox" checked>
+      Download in parallel across sites
+    </label>
+    <label id="fullparallel">
+      <input id="fullParallelToggle" type="checkbox">
+      Full parallel (ignore site) — max
+      <input id="maxConcurrent" type="number" min="1" max="20" value="6">
+      concurrent
     </label>
     <label id="saveto">
       Save to

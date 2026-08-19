@@ -26,8 +26,28 @@ export function makeItem(url, title, now) {
   };
 }
 
-export function nextRunnable(queue) {
-  return queue.find((it) => it.status === STATUS.QUEUED) || null;
+export function hostnameOf(url) {
+  try {
+    return new URL(url).hostname;
+  } catch (e) {
+    return url;
+  }
+}
+
+// runningHostnames: hostnames of currently-running items to skip over — used
+// for per-site-serial/cross-site-parallel mode. Empty (default) preserves the
+// original "first queued item, period" behavior.
+export function nextRunnable(queue, runningHostnames = new Set()) {
+  return queue.find((it) =>
+    it.status === STATUS.QUEUED && !runningHostnames.has(hostnameOf(it.url))
+  ) || null;
+}
+
+// Bounds the "full parallel" concurrency cap to a sane range; used by both
+// the service worker (enforcing it) and the panel (clamping the number input).
+export function clampMaxConcurrent(n) {
+  const v = Number.isFinite(n) ? Math.round(n) : 6;
+  return Math.min(20, Math.max(1, v));
 }
 
 export function updateItem(queue, id, patch) {
@@ -60,8 +80,11 @@ export function summarize(queue) {
 }
 
 export function badgeFor(queue) {
-  const running = queue.find((it) => it.status === STATUS.RUNNING);
-  if (running) return { text: Math.round(running.percent) + "%", color: "#888888" };
+  const running = queue.filter((it) => it.status === STATUS.RUNNING);
+  if (running.length === 1) {
+    return { text: Math.round(running[0].percent) + "%", color: "#888888" };
+  }
+  if (running.length > 1) return { text: String(running.length), color: "#888888" };
   const s = summarize(queue);
   if (s.queued > 0) return { text: String(s.queued), color: "#888888" };
   return { text: "", color: "#888888" };
