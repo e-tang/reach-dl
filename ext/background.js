@@ -267,10 +267,10 @@ async function handleCommand(msg) {
 
 chrome.action.onClicked.addListener((tab) => {
   // sidePanel.open must be called inside the user gesture — no await first.
+  // Just opens the panel; the panel's own Download button enqueues.
   if (tab && tab.windowId !== undefined) {
     chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
   }
-  enqueue(tab && tab.url, tab && tab.title).catch(console.error);
 });
 
 chrome.runtime.onInstalled.addListener(() => {

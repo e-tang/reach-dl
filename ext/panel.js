@@ -31,6 +31,19 @@ function showCommandError(detail) {
 
 document.getElementById("clear").addEventListener("click", () => send("clearFinished"));
 
+// Downloads whatever tab is currently active/focused at click-time — not a
+// snapshot from when the panel opened, so the user can switch tabs while the
+// panel stays open and download each one in turn.
+document.getElementById("download").addEventListener("click", async () => {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const res = await chrome.runtime.sendMessage({ cmd: "enqueue", url: tab && tab.url, title: tab && tab.title });
+    if (res && res.ok === false) showCommandError(res.error);
+  } catch (e) {
+    showCommandError(e.message);
+  }
+});
+
 // Save on change (fires on blur after an edit); Enter commits via blur. The
 // host validates per download — an invalid folder shows as a bad-dir row.
 dirInput.addEventListener("change", () => {
@@ -107,7 +120,7 @@ function render(queue) {
   if (s.paused) parts.push(s.paused + " paused");
   summary.textContent = queue.length
     ? parts.join(" · ") || "idle"
-    : "Queue is empty — click the toolbar button on a video page.";
+    : "Queue is empty — click Download above, or right-click a page/link/video.";
   list.replaceChildren(...queue.map(row));
 }
 

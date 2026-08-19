@@ -8,6 +8,7 @@ body {
 }
 header { padding: 10px 12px; border-bottom: 1px solid #ddd; }
 h1 { font-size: 14px; }
+.title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 #summary { color: #666; margin-top: 2px; }
 #summary.error { color: #b32020; }
 #list { list-style: none; padding: 0; overflow-y: auto; flex: 1; }
@@ -24,7 +25,7 @@ h1 { font-size: 14px; }
 .bar { height: 5px; background: #eee; border-radius: 3px; overflow: hidden; margin: 4px 0; }
 .fill { height: 100%; background: #4a7dcf; }
 .controls { margin-top: 4px; display: flex; gap: 6px; }
-.controls button, footer button {
+.controls button, footer button, header button {
   font: inherit;
   padding: 2px 10px;
   border: 1px solid #bbb;
@@ -32,7 +33,7 @@ h1 { font-size: 14px; }
   background: #fafafa;
   cursor: pointer;
 }
-.controls button:hover, footer button:hover { background: #eee; }
+.controls button:hover, footer button:hover, header button:hover { background: #eee; }
 footer { padding: 8px 12px; border-top: 1px solid #ddd; }
 #logpath { color: #888; margin-top: 6px; user-select: all; word-break: break-all; }
 #saveto { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; color: #555; }
