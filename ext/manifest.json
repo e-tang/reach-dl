@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "reach-dl",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Save the video you're watching — locally, through your TYO Reach proxy, with your own login.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxJCohVa+UFGZZ5iNQ/AMPi75X8pm9ivBlOlVvLPpYwHRzNeOFhvU96QTsobliw2rK1YijJwYUjdIvCIJ5GbQxF6Ixq0myixxytSQeBV5Ptzdgw6kjwIN0yPcpmcs8UknDJ4tfIaqEEA5xWatXnQ3Yb/acsj+nlBHlfiE+mx/X7DGUE5SlNDKnM9MhWUiguUxwXd7EqcT8vK5wuO1mO4bviwP23ZtXB33CFKQKPYt6EOH2PMsqTzSaWPNpC4Z3C2UiaIq0I5jJPlZPIrjYB14t/bw3r1EPCOE4Ce7+QiGhd8H1zDVJW5WiBrNWz8PShdIgDk/ADOgk5BKfGGjTB2VgwIDAQAB",
   "permissions": [
     "cookies",
     "nativeMessaging",

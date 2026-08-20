@@ -53,6 +53,7 @@ Three components — the service worker owns the queue, the panel is a pure view
 - **Cookies never stored.** Not in the queue item, not on disk, not in `chrome.storage.session` — `chrome.cookies.getAll({url})` is called fresh at the moment an item is dispatched (needs no open tab).
 - **Queue is browser-session-lived.** On SW restart, `reconcile()` (in `ext/queue.js`) turns any stale `running` item into `paused`+`resume:true` — the old worker's port died with it, so the host already killed its child.
 - **install/install-host.sh** builds the host and registers the native-messaging manifest per Chromium-family browser.
+- **Fixed extension ID.** `ext/manifest.json` pins a `key` (public key only — the matching private key lives at `install/keys/reach-dl-ext-key.pem`, gitignored, never committed), so Chrome derives the same extension ID (`gaeiigfgfbdmhgcpphodngdgdnmkbnjg`) every time the extension is loaded unpacked, regardless of which directory/path it's loaded from. Before this, every reload from a new path (e.g. a git worktree) got a random new ID, silently breaking the native host's `allowed_origins` and producing a "Host disconnected. Access... forbidden" error until `install-host.sh` was re-run with the new ID. Now `install-host.sh` only needs to run once per machine (or again if the host binary itself needs rebuilding).
 
 ## 3. File map
 
@@ -77,7 +78,8 @@ Three components — the service worker owns the queue, the panel is a pure view
 | `host/runner.go` | `BuildArgs(RunSpec)` — `RunSpec{Port, Direct, Jar, URL, UserAgent, Continue}`; omits `--proxy` when `Direct` (incl. `--continue`, `--user-agent` otherwise); `RunDownload` is cancelable — starts the child with `Setpgid: true` and, on `stop`, SIGINTs the process group (keeps the `.part`), SIGKILL after a 3s grace; `ParsePercent`, `ErrorLine`. |
 | `host/logging.go` | `LogPath()` (OS-specific) + best-effort size-capped, `flock`-serialized `AppendLog()` — safe against concurrent host processes writing at once under parallel downloads. |
 | `host/*_test.go` | 63 unit tests (framing, config incl. `ResolveDownloadDir` precedence/validation, cookies, proxy, runner incl. `RunSpec`/direct-mode arg-building and a real-subprocess kill test, handler with fakes incl. the interrupted-run, bad-dir, and direct-mode paths, `serve()` incl. EOF-mid-run and busy-rejection, logging incl. a concurrent-writers race test) — `go test -race`. |
-| `install/install-host.sh` | `install-host.sh <EXTENSION_ID>` — builds host → `~/.local/bin/reach-dl-host`, writes native-messaging manifests. |
+| `install/install-host.sh` | `install-host.sh <EXTENSION_ID>` — builds host → `~/.local/bin/reach-dl-host`, writes native-messaging manifests. Run once per machine with the fixed ID `gaeiigfgfbdmhgcpphodngdgdnmkbnjg` (see §2's "Fixed extension ID" note) — no longer needs a new ID on every reload. |
+| `install/keys/reach-dl-ext-key.pem` | Gitignored. The private key matching `ext/manifest.json`'s `key` field; only needed if the fixed extension ID ever needs to be regenerated. |
 | `reach-dl` | Pre-existing bash CLI wrapper (`yt-dlp` through the Reach proxy). The Go host mirrors its port-resolution logic. |
 | `version.json` | Source of truth for the extension version (`{"ext": {version, builttime}}`) — house versioning convention; never edit versions by hand. |
 | `update-version.sh` | `./update-version.sh {major\|minor\|patch}` — bumps `version.json` and syncs `ext/manifest.json` + `ext/package.json`. |
@@ -121,8 +123,9 @@ node --check background.js && node --check panel.js
 
 # Install (one-time, per machine):
 #  1. install yt-dlp on PATH:  https://github.com/yt-dlp/yt-dlp#installation  (keep current: yt-dlp -U)
-#  2. load ext/ unpacked in chrome://extensions (Brave/Chrome), copy the extension ID
-#  3. ./install/install-host.sh <EXTENSION_ID>    # builds host + writes manifests; restart browser
+#  2. load ext/ unpacked in chrome://extensions (Brave/Chrome) — the fixed key in
+#     ext/manifest.json means the extension ID is always gaeiigfgfbdmhgcpphodngdgdnmkbnjg
+#  3. ./install/install-host.sh gaeiigfgfbdmhgcpphodngdgdnmkbnjg   # builds host + writes manifests; restart browser
 ```
 
 **Still pending (needs a real browser + GUI — cannot be done by a headless agent):** the end-to-end browser smoke test. With the extension reloaded (manifest changed) and `install-host.sh` re-run:

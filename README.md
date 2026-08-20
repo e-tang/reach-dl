@@ -73,14 +73,23 @@ fair-use clips. Respect each site's terms and copyright.
    (Keep it current — `yt-dlp -U` — sites change often.)
 2. **Load the extension:** open `chrome://extensions` (Brave/Chrome), enable
    *Developer mode*, click *Load unpacked*, and choose the `ext/` folder. Copy
-   the **extension ID** shown on the card.
+   the **extension ID** shown on the card — it's the fixed ID
+   `gaeiigfgfbdmhgcpphodngdgdnmkbnjg` (`ext/manifest.json` pins a `key`, so
+   loading unpacked always gets this same ID, no matter which directory/path
+   you load it from — no more re-running the installer every time you reload
+   from a different checkout or worktree).
 3. **Install the native host:** with Go installed, run
-   `./install/install-host.sh <EXTENSION_ID>`. Restart the browser.
+   `./install/install-host.sh gaeiigfgfbdmhgcpphodngdgdnmkbnjg`. Restart the
+   browser. Because the ID is fixed, you only need to do this **once per
+   machine** — after that, reloading the unpacked extension (even from a
+   different path) keeps working without touching the native host manifest.
 
-**Upgrading from an older reach-dl?** The manifest changed (side panel, new
-permissions) — reload the unpacked extension from `chrome://extensions`
-(*Developer mode* → the reload icon on the reach-dl card), then re-run
-`./install/install-host.sh <EXTENSION_ID>` to rebuild the host binary.
+**Upgrading from an older reach-dl?** Reload the unpacked extension from
+`chrome://extensions` (*Developer mode* → the reload icon on the reach-dl
+card). Re-run `./install/install-host.sh gaeiigfgfbdmhgcpphodngdgdnmkbnjg`
+only if the **host binary itself** needs rebuilding (e.g. after pulling `host/`
+changes) — the ID no longer changes, so this is now about rebuilding the Go
+binary, not re-registering a new extension ID.
 
 ### Use
 
